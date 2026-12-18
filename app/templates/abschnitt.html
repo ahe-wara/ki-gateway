@@ -164,7 +164,8 @@ Die Frist mit dem Datenschutzbeauftragten abstimmen.</p>
 <div class="karte"><h2>Zugangsdateien in die Home-Laufwerke</h2>
 <p class="hinweis">Der linuxmuster-Server holt alle 5 Minuten die Zugangsdateien vom Gateway ab und legt sie als
 <code>KI-Zugang-&lt;projekt&gt;.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
-Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und die Terminliste ablegen.</p>
+Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und die Terminliste ablegen.
+Er verbindet sich per SSH auf Port <b>{{ ssh_port }}</b> des Gateways (Firewall dazwischen: freigeben).</p>
 <form method="post">{{ csrf() }}
 <div class="feld"><label>Adresse des Gateways für den Server</label><input type="text" name="adresse" value="{{ V.adresse or (ips[-1] if ips else '') }}"></div>
 <div class="feld"><label>Terminliste auf dem Server</label><input type="text" name="termine_csv" value="{{ V.termine_csv }}"></div>

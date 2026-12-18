@@ -1,7 +1,0 @@
-[Unit]
-Description=KI-Gateway Löschfrist: alte Einzelbuchungen löschen (Monatssummen bleiben)
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 /opt/ki-gateway/current/app/helper.py aufraeumen

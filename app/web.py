@@ -45,7 +45,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1, x_host=1)   # Adresse:
 app.secret_key = kigw.geheimnis("web-secret", DIENST) or secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", SESSION_COOKIE_SECURE=True,
                   SESSION_COOKIE_NAME="kigw", PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=8),
-                  MAX_CONTENT_LENGTH=200 * 1024 * 1024)
+                  MAX_CONTENT_LENGTH=600 * 1024 * 1024)   # Update-Pakete enthalten das Image
 app.jinja_env.filters["euro"] = lambda x: f"{x:.2f}".replace(".", ",")
 app.jinja_env.filters["preis"] = lambda x: f"{x:g}".replace(".", ",") if isinstance(x, (int, float)) else ""
 app.jinja_env.filters["euro_genau"] = lambda x: (f"{x:.2f}" if x >= 1 or x == 0 else f"{x:.4f}").replace(".", ",")
@@ -287,7 +287,7 @@ def abschnitt(schritt):
                            z=zusatz, pw_gesetzt=bool(kigw.geheimnis("ldap", DIENST)),
                            letzter_abruf=letzter_abruf(), ips=gateway_ips(), offen=PFLICHT - set(S["erledigt"]), pflicht=PFLICHT,
                            ca_vorhanden=os.path.exists(os.path.join(kigw.PUBLIC, "ki-gateway-ca.crt")),
-                           vorlagen=kigw.VORLAGEN, arten=kigw.ARTEN,
+                           vorlagen=kigw.VORLAGEN, arten=kigw.ARTEN, ssh_port=os.environ.get("KIGW_SSH_PORT", "2222"),
                            frei={f"{m['anbieter']}|{m['modell']}": m for m in S["modelle"]},
                            frei_von={a["id"]: [m["modell"] for m in S["modelle"] if m["anbieter"] == a["id"]]
                                      for a in S["anbieter"]})
@@ -572,17 +572,8 @@ HANDLER = {"linuxmuster": post_linuxmuster, "modelle": post_modelle, "https": po
 
 
 def gateway_ips():
-    ips = []
-    try:
-        import subprocess
-        for z in subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True,
-                                text=True).stdout.splitlines():
-            t = z.split()
-            if not t[1].startswith(("docker", "br-", "veth")):
-                ips.append(t[3].split("/")[0])
-    except (OSError, IndexError):
-        pass
-    return ips
+    """Adressen des Gateways (der Web-Container sieht nur seine eigene; die Steuerung meldet die des Rechners)."""
+    return lade_json(kigw.STATUS).get("ips", [])
 
 
 def letzter_abruf():
@@ -600,9 +591,10 @@ def server_skript():
     if not kigw.gueltiger_host(V["adresse"]):
         flash("Zuerst die Adresse des Gateways speichern.")
         return redirect(url_for("abschnitt", schritt="verteilung"))
-    hostkey = " ".join(open("/etc/ssh/ssh_host_ed25519_key.pub").read().split()[:2])
+    hostkey = " ".join(open(os.path.join(kigw.SSHDIR, "ssh_host_ed25519_key.pub")).read().split()[:2])
+    port = int(os.environ.get("KIGW_SSH_PORT", "2222"))
     text = SKRIPTE.get_template("server-skript.sh").render(
-        gw=V["adresse"], csv=V["termine_csv"], hostkey=hostkey, version=kigw.version(),
+        gw=V["adresse"], port=port, csv=V["termine_csv"], hostkey=hostkey, version=kigw.version(),
         datum=f"{dt.datetime.now():%d.%m.%Y %H:%M}",
         key_keys=kigw.geheimnis("verteilung_keys", DIENST), key_termine=kigw.geheimnis("verteilung_termine", DIENST))
     protokoll("Server-Skript heruntergeladen")
@@ -628,43 +620,53 @@ def fertigstellen():
 
 
 # ---------------------------------------------------------------- System: Version, Update, Sicherungen
+def litellm_version():
+    """LiteLLM nennt seine Version in der API-Beschreibung (die Health-Seiten nicht mehr)."""
+    try:
+        r = requests.get(kigw.LITELLM_URL + "/openapi.json", timeout=5)
+        r.raise_for_status()
+        return f"bereit, Version {r.json().get('info', {}).get('version') or '?'}"
+    except (requests.RequestException, ValueError):
+        return "nicht erreichbar"
+
+
 @app.route("/system")
 def system():
     nur_admin()
-    import subprocess
-    dienste = {}
-    for d in ("ki-gateway-web", "kisync.timer", "kisync.path", "ki-gateway-jobs.path", "caddy", "docker"):
-        dienste[d] = subprocess.run(["systemctl", "is-active", d], capture_output=True, text=True).stdout.strip()
-    try:
-        r = requests.get(kigw.LITELLM_URL + "/health/readiness", timeout=5).json()
-        lite = f"bereit, Version {r.get('litellm_version', '?')}"
-    except (requests.RequestException, ValueError):
-        lite = "nicht erreichbar"
-    letzter = subprocess.run(["systemctl", "show", "kisync.service", "-p", "ExecMainExitTimestamp", "-p", "Result"],
-                             capture_output=True, text=True).stdout
+    status = lade_json(kigw.STATUS)
+    lauf = lade_json(kigw.LETZTER_LAUF)
     sicherungen = []
     for n in sorted(os.listdir(kigw.BACKUPS), reverse=True) if os.path.isdir(kigw.BACKUPS) else []:
         if n.endswith(".tar.gz"):
             p = os.path.join(kigw.BACKUPS, n)
             sicherungen.append({"name": n, "kb": os.path.getsize(p) // 1024,
                                 "zeit": dt.datetime.fromtimestamp(os.path.getmtime(p))})
-    return render_template("system.html", dienste=dienste, lite=lite, sicherungen=sicherungen,
-                           kisync=dict(z.split("=", 1) for z in letzter.splitlines() if "=" in z),
+    return render_template("system.html", dienste=status.get("dienste", {}), stand=status.get("zeit"),
+                           lite=litellm_version(), sicherungen=sicherungen, lauf=lauf,
                            auftrag_id=session.get("letzter_auftrag"))
 
 
 @app.post("/system/update")
 def system_update():
     nur_admin()
+    aelter = bool(request.form.get("aelter"))
+    version = request.form.get("version", "").strip().lstrip("v")
+    if version:                                   # online: Image der Version aus dem Register holen
+        if not re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", version):
+            flash("Bitte eine Versionsnummer wie 1.0.0 angeben.")
+            return redirect(url_for("system"))
+        res = kigw.auftrag("update", {"version": version, "aelter": aelter})
+        protokoll(f"Update gestartet: Version {version} online")
+        return redirect(url_for("auftrag_status", jid=res["id"]))
     datei = request.files.get("paket")
     if not datei or not datei.filename.endswith(".tar.gz"):
-        flash("Bitte ein Update-Paket ki-gateway-<version>.tar.gz auswählen.")
+        flash("Bitte ein Update-Paket ki-gateway-<version>.tar.gz auswählen oder eine Version angeben.")
         return redirect(url_for("system"))
     uid = secrets.token_hex(8)
     ziel = os.path.join(kigw.UPLOADS, uid + ".tar.gz")
     datei.save(ziel)
     os.chmod(ziel, 0o600)
-    res = kigw.auftrag("update", {"upload": uid, "litellm": False, "aelter": bool(request.form.get("aelter"))})
+    res = kigw.auftrag("update", {"upload": uid, "aelter": aelter})
     protokoll(f"Update gestartet: {datei.filename}")
     return redirect(url_for("auftrag_status", jid=res["id"]))
 
@@ -979,4 +981,4 @@ def abrechnung_csv():
 
 if __name__ == "__main__":
     from waitress import serve
-    serve(app, host="127.0.0.1", port=8080, threads=8)
+    serve(app, host=os.environ.get("KIGW_WEB_HOST", "127.0.0.1"), port=8080, threads=8)

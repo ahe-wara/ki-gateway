@@ -2,6 +2,22 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc1
+
+Umbau auf Container (Schritt zu 1.0). Funktionen wie in 0.9.4.
+
+- Alle Teile laufen als Container mit Docker Compose: Web-Oberfläche, kisync, Caddy, LiteLLM, PostgreSQL 17,
+  Abholung (SSH) und Steuerung. Auf dem Rechner bleiben nur Docker und `install.sh`.
+- Ein Image für alle eigenen Teile (`ghcr.io/ahe-wara/ki-gateway:<version>`), gebaut von der GitHub-Pipeline;
+  die Unit-Tests laufen im selben Image. PostgreSQL, LiteLLM und Caddy mit festem Digest.
+- Update im Web online (Versionsnummer, Image von ghcr.io) oder als Paket mit Image. Nur der Container
+  „steuerung“ darf Docker steuern, die Web-Oberfläche nicht. Vor jedem Update automatische Sicherung; startet die
+  neue Version nicht, laufen sofort wieder die vorigen Images.
+- Übernahme von 0.9.x per Web-Update oder `install.sh`: Einstellungen, Keys, Datenbank, Zertifizierungsstelle und
+  SSH-Host-Schlüssel bleiben. **Danach das Server-Skript neu laden und auf dem linuxmuster-Server ausführen**
+  (Abholung jetzt über Port 2222, Benutzer `abholen`).
+- Seite „System“ zeigt den Zustand der Container und wieder die LiteLLM-Version (vorher „Version ?“).
+
 ## 0.9.4
 
 Sicherheit (Ergebnis des Sicherheits-Reviews):

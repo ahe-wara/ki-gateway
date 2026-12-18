@@ -17,6 +17,9 @@ def web(umgebung, ldap, monkeypatch):
     monkeypatch.setattr(w, "monatsabrechnung", lambda monat: [])
     monkeypatch.setattr(w.time, "sleep", lambda s: None)
     monkeypatch.setattr(w, "FEHLVERSUCHE", {})
+    import os
+    os.makedirs(kigw.SSHDIR, exist_ok=True)
+    open(os.path.join(kigw.SSHDIR, "ssh_host_ed25519_key.pub"), "w").write("ssh-ed25519 AAAAHOSTKEY root@gw\n")
 
     def bind(L, user, pw, fingerprint=None):
         if pw != "richtig":
@@ -226,7 +229,7 @@ def test_server_skript_ist_gueltiges_bash(web, tmp_path):
     import shutil
     import subprocess
     text = web.SKRIPTE.get_template("server-skript.sh").render(
-        gw="10.0.0.6", csv="/srv/samba/schools/default-school/share/teachers/KI-Termine.csv",
+        gw="10.0.0.6", port=2222, csv="/srv/samba/schools/default-school/share/teachers/KI-Termine.csv",
         hostkey="ssh-ed25519 AAAAC3Nza", version="0.9.1", datum="18.12.2026 12:00",
         key_keys="-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
         key_termine="-----BEGIN OPENSSH PRIVATE KEY-----\ndef\n-----END OPENSSH PRIVATE KEY-----")
@@ -341,3 +344,41 @@ def test_csv_ohne_formeln(client, web, monkeypatch):
     anmelden(client, "admin1")
     zeilen = client.get("/abrechnung.csv").text.splitlines()
     assert zeilen[1].split(";")[2:4] == ["'=HYPERLINK(\"http://boese\")", "'@fi23a,-1"]
+
+
+# ---------------------------------------------------------------- System (Container) und Update
+def test_system_zeigt_container_und_litellm_version(client, web, monkeypatch):
+    kigw.json_schreiben(kigw.STATUS, {"zeit": "18.12.2026 20:00:00", "ips": ["10.0.0.6"],
+                                      "dienste": {"web": "running (Up 5 minutes)", "kisync": "exited (Exited (1))"}})
+    kigw.json_schreiben(kigw.LETZTER_LAUF, {"zeit": "18.12.2026 19:59:00", "ergebnis": "ok"})
+
+    class Antwort:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"info": {"version": "1.114.1"}}
+    monkeypatch.setattr(web.requests, "get", lambda url, **k: Antwort() if url.endswith("/openapi.json") else None)
+    anmelden(client, "admin1")
+    text = client.get("/system").text
+    assert "bereit, Version 1.114.1" in text
+    assert "running (Up 5 minutes)" in text and 'class="status aus">exited' in text
+    assert "18.12.2026 19:59:00" in text
+
+
+@pytest.mark.parametrize("version, ok", [("1.0.1", True), ("v1.2.0-rc1", True), ("1.0;rm -rf", False), ("latest", False)])
+def test_online_update(client, web, monkeypatch, version, ok):
+    auftraege = []
+    monkeypatch.setattr(kigw, "auftrag", lambda a, d=None, warten=0: auftraege.append((a, d)) or {"id": "1-abcdefabcdef"})
+    anmelden(client, "admin1")
+    client.post("/system/update", data={"csrf": csrf(client), "version": version})
+    assert auftraege == ([("update", {"version": version.lstrip("v"), "aelter": False})] if ok else [])
+
+
+def test_server_skript_mit_port_der_abholung(client, monkeypatch):
+    monkeypatch.setenv("KIGW_SSH_PORT", "2222")
+    einstellungen(lambda s: s["verteilung"].update(adresse="10.0.0.6"))
+    anmelden(client, "admin1")
+    text = client.get("/einstellungen/verteilung/skript").text
+    assert "echo '[10.0.0.6]:2222 ssh-ed25519 AAAAHOSTKEY' >" in text
+    assert "GW=abholen@10.0.0.6" in text and 'SSH="ssh -p 2222 ' in text

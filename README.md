@@ -3,8 +3,8 @@
 KI-Zugänge für Azubis und Lehrkräfte über einen oder mehrere KI-Anbieter (z. B. DeutschlandGPT, Mistral, eigener Ollama-Server), gesteuert über linuxmuster-Projekte.
 Alles Einstellbare geht im Browser. Nur die Erstinstallation ist ein Befehl.
 
-> **Vorabversion (0.x).** Entwickelt und getestet an einer Berufsschule in Baden-Württemberg mit linuxmuster.net 7.x
-> (eine Schule, ein Server). Version 1.0 folgt nach dem ersten Schuljahr im Echtbetrieb. Rückmeldungen über die Issues sind willkommen.
+> **Vorabversion (1.0.0-rc).** Entwickelt und getestet an einer Berufsschule in Baden-Württemberg mit linuxmuster.net 7.x
+> (eine Schule, ein Server). Rückmeldungen über die Issues sind willkommen.
 
 **Was es macht:** Eine Lehrkraft legt in linuxmuster ein Projekt mit dem Präfix `p_ki_` an und trägt Klassen oder Azubis ein.
 Das Gateway erzeugt für jede Person einen eigenen API-Key mit Tagesbudget, gültig nur an den Projekttagen, und der
@@ -21,16 +21,26 @@ Vor dem Einsatz: Auftragsverarbeitungsvertrag mit dem Anbieter, Eintrag ins Vera
 ## 1. Installieren
 
 Voraussetzung: frischer Server oder VM mit **Ubuntu 24.04**, 2 CPUs, 3 GB RAM, 20 GB Platte, Internetzugang, im Schulnetz erreichbar.
+Frei sein müssen die Ports 80, 443 und 2222 (Abholung durch den linuxmuster-Server).
 
 ```bash
 # Paket und Prüfsumme von der Release-Seite laden, dann:
-sha256sum -c ki-gateway-0.9.0.tar.gz.sha256
-tar xzf ki-gateway-0.9.0.tar.gz
+sha256sum -c ki-gateway-1.0.0-rc1.tar.gz.sha256
+tar xzf ki-gateway-1.0.0-rc1.tar.gz
 sudo bash ki-gateway/install.sh
 ```
 
-Das dauert beim ersten Mal 5–10 Minuten. Am Ende stehen die Adresse (`https://<IP>`) und ein **Einrichtungscode**.
-`install.sh` darf jederzeit erneut laufen (repariert Rechte und Dienste, ändert keine Einstellungen).
+`install.sh` installiert bei Bedarf Docker, legt Geheimnisse und `/opt/ki-gateway/.env` an und startet alle Teile als Container.
+Das dauert beim ersten Mal 5–10 Minuten (ca. 2 GB Images). Am Ende stehen die Adresse (`https://<IP>`) und ein **Einrichtungscode**.
+`install.sh` darf jederzeit erneut laufen (richtet Rechte und Container, ändert keine Einstellungen und keine Geheimnisse).
+
+### Von 0.9.x übernehmen
+
+Entweder im Web unter **System** das Paket `ki-gateway-1.0.0-rc1.tar.gz` hochladen (wie jedes Update) oder auf dem Gateway
+`sudo bash ki-gateway/install.sh` aus dem entpackten Paket. Einstellungen, Keys, Datenbank, Abrechnung, Zertifizierungsstelle
+und SSH-Schlüssel bleiben; vorher wird gesichert. Die alten Dienste (systemd, Caddy auf dem Rechner) werden abgeschaltet.
+**Danach einmal** unter Einstellungen → Verteilung das Server-Skript neu laden und auf dem linuxmuster-Server ausführen:
+die Abholung läuft jetzt über Port 2222 statt 22.
 
 ## 2. Einrichten im Browser
 
@@ -39,7 +49,7 @@ Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode ein
 | Schritt | Was | Hinweis |
 |---|---|---|
 | linuxmuster | Server-Adresse, „Zertifikat holen“, Fingerabdruck vergleichen, Lese-Benutzer | Fingerabdruck auf dem Server: `openssl x509 -in /etc/linuxmuster/ssl/server.cert.pem -noout -fingerprint -sha256`. Lese-Benutzer: `global-binduser`, Passwort in `/etc/linuxmuster/.secret/global-binduser`. Verbindung nur per LDAPS (636). |
-| Anbieter und Modelle | Anbieter aus Vorlage hinzufügen (DeutschlandGPT, OpenAI-kompatibel, Mistral, OpenAI, Anthropic, Gemini, Azure, lokaler Server), Adresse und Key eintragen, „Testen und speichern“. Danach in der Tabelle Modelle für Azubis/Lehrkräfte freigeben, Standard- und optional Ausweichmodell wählen | Keys liegen nur in `/opt/ki-gateway/litellm/.env` (nur root). Freigabe erst nach Haken „Datenschutz geprüft“. Meldet der Anbieter die Kosten in Euro (DeutschlandGPT: `usage.cost`), Haken „meldet Kosten“ setzen; sonst pro Modell Euro je 1 Mio. Tokens eintragen (0 bei eigenem Server). „schul-modell“ zeigt immer auf das Standardmodell; fällt es aus, antwortet das Ausweichmodell. „Testanfrage senden“ prüft den ganzen Weg. |
+| Anbieter und Modelle | Anbieter aus Vorlage hinzufügen (DeutschlandGPT, OpenAI-kompatibel, Mistral, OpenAI, Anthropic, Gemini, Azure, lokaler Server), Adresse und Key eintragen, „Testen und speichern“. Danach in der Tabelle Modelle für Azubis/Lehrkräfte freigeben, Standard- und optional Ausweichmodell wählen | Keys liegen nur in `/opt/ki-gateway/.env` (nur root). Freigabe erst nach Haken „Datenschutz geprüft“. Meldet der Anbieter die Kosten in Euro (DeutschlandGPT: `usage.cost`), Haken „meldet Kosten“ setzen; sonst pro Modell Euro je 1 Mio. Tokens eintragen (0 bei eigenem Server). „schul-modell“ zeigt immer auf das Standardmodell; fällt es aus, antwortet das Ausweichmodell. „Testanfrage senden“ prüft den ganzen Weg. |
 | HTTPS | Hostname, Zertifikat: selbst signiert, Let's Encrypt, eigenes hochladen oder hinter Reverse Proxy | Hostname im linuxmuster-DNS eintragen. Bei „selbst signiert“ das CA-Zertifikat (Link auf der Seite) auf die Schulrechner verteilen. Reverse Proxy: siehe unten. |
 | Budgets und Deckel | Projekt-Präfix, Laufzeit, Tagesbudget, Erhöhung, Schul-Deckel, Lehrkräfte-Keys | Werte wie in der Präsentation vorbelegt (0,50 €/Tag, 15 €/Tag und 75 €/Woche Schule, 10 €/Monat Lehrkraft). |
 | Rollen | Admins und Abrechnung (linuxmuster-Gruppe und/oder Benutzer), Schulname, Logo | Mindestens ein Admin ist Pflicht. |
@@ -69,59 +79,62 @@ API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus der Dat
 
 ## 4. Update und Sicherung
 
-**System** → „Update installieren“: Paket `ki-gateway-<version>.tar.gz` hochladen. Vorher sichert das Gateway automatisch
-(Datenbank-Dump, Einstellungen, Zustand, Geheimnisse). Startet die neue Version nicht, ist die alte sofort wieder aktiv.
-Optional wird das LiteLLM-Image mit aktualisiert.
+**System** → „Online aktualisieren“ mit der Versionsnummer (holt das Image von ghcr.io) oder „Paket installieren“ mit
+`ki-gateway-<version>.tar.gz` von der Release-Seite (enthält das Image, geht auch ohne Zugriff auf ghcr.io).
+Vorher sichert das Gateway automatisch (Datenbank-Dump, Einstellungen, Zustand, Geheimnisse). Meldet die neue Version
+sich nicht, laufen sofort wieder die vorigen Images. Online-Updates gehen erst, wenn das Repository öffentlich ist.
 
 **System** → „Sicherung jetzt erstellen“ und Download. Die letzten 10 Sicherungen bleiben auf dem Gateway.
 Sicherungen enthalten alle Keys und Geheimnisse: vertraulich aufbewahren.
 
 Das Update-Protokoll zeigt die SHA-256-Prüfsumme des hochgeladenen Pakets: mit der Datei `.sha256` des Releases vergleichen.
-Eine ältere oder gleiche Version wird nur installiert, wenn „auch ältere Version installieren“ angekreuzt ist.
-Die LiteLLM-Version ist fest im Paket hinterlegt und wechselt nur mit einem Gateway-Update.
+Eine ältere oder gleiche Version wird nur installiert, wenn „auch zurückgehen“ angekreuzt ist.
+Die Versionen von LiteLLM, PostgreSQL und Caddy sind in `docker-compose.yml` fest (mit Digest) und wechseln nur mit einem Gateway-Update.
 
-Tests (Entwicklung, auf Ubuntu 24.04): `apt install python3-pytest python3-flask python3-ldap3 python3-psycopg2 python3-requests shellcheck`,
-dann `python3 -m pytest -q tests`. Die Unit-Tests bilden linuxmuster und LiteLLM nach und laufen auch auf GitHub bei jedem Push.
-Die Skripte in `vm-tests/` prüfen ein echtes Gateway auf einer Test-VM (Einrichtung, Anbieter, Update).
+Tests (Entwicklung): `docker build --target test .` baut das Image und lässt die Unit-Tests darin laufen (so auch auf GitHub
+bei jedem Push). Die Tests bilden linuxmuster und LiteLLM nach. Die Skripte in `vm-tests/` prüfen ein echtes Gateway auf einer Test-VM.
 
 Herkunft prüfen (sobald das Repo öffentlich ist): `gh attestation verify ki-gateway-X.Y.Z.tar.gz --repo ahe-wara/ki-gateway`
-zeigt, dass das Paket von der GitHub-Pipeline aus diesem Repo gebaut wurde.
+bzw. `gh attestation verify oci://ghcr.io/ahe-wara/ki-gateway:X.Y.Z --repo ahe-wara/ki-gateway`.
 
 Neue Version (Entwicklung): `VERSION` erhöhen, Abschnitt in `CHANGELOG.md` schreiben, Tag `vX.Y.Z` pushen.
-Die Pipeline prüft, baut Paket und `.sha256` und legt das Release an. Lokal zum Testen: `bash make-release.sh ZIELORDNER`.
+Die Pipeline prüft, baut das Image (ghcr.io, Digest in den Release-Notizen), das Paket mit `.sha256` und legt das Release an.
+Lokal: `docker build --build-arg VERSION=$(cat VERSION) -t ghcr.io/ahe-wara/ki-gateway:$(cat VERSION) .` und `bash make-release.sh ZIEL`.
 Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1` sind möglich.
 
 ## 5. Befehle für den Notfall (auf dem Gateway)
 
 | Befehl | Zweck |
 |---|---|
-| `sudo ki-gateway status` | Version, Dienste, Container |
-| `sudo ki-gateway log` | letzte Meldungen (kisync, Web, Aufträge, Caddy) |
+| `sudo ki-gateway status` | Version und Zustand der Container |
+| `sudo ki-gateway log [N]` | letzte Meldungen aller Container |
 | `sudo ki-gateway kisync --probelauf` | Abgleich anzeigen, ohne etwas zu ändern (`--heute 2027-01-12` für ein anderes Datum) |
 | `sudo ki-gateway neuer-code` | Notfallzugang, wenn sich kein Admin mehr anmelden kann (danach unter „Rollen“ korrigieren) |
 | `sudo ki-gateway backup` / `restore DATEI` | Sicherung erstellen / zurückspielen |
 | `sudo ki-gateway aufraeumen` | Löschfrist sofort anwenden (läuft sonst jede Nacht) |
-| `sudo ki-gateway update PAKET [--aelter]` | Update ohne Browser (`--aelter`: auch zurückgehen) |
+| `sudo ki-gateway update PAKET` / `update --version V` | Update ohne Browser (`--aelter`: auch zurückgehen) |
+| `sudo bash install.sh` (aus dem Paket) | Reparatur oder Update von der Kommandozeile |
 
 ## 6. Aufbau und Sicherheit
 
 | Teil | Wie |
 |---|---|
-| HTTPS | Caddy auf 443 (80 leitet um): `/v1/*` → LiteLLM, alles andere → Web-Oberfläche |
-| LiteLLM + PostgreSQL | Docker Compose in `/opt/ki-gateway/litellm`, beide nur auf 127.0.0.1 |
-| Web-Oberfläche | Benutzer `kiweb`, nur 127.0.0.1:8080, liest die Datenbank mit eigenem Lesezugang (`kigw_read`, nur Abrechnungstabellen) |
-| kisync | Benutzer `kisync`; jede Minute per Timer und sofort nach Änderungen im Web (Path-Unit auf `web.json`/`settings.json`) |
-| Root-Schritte | `ki-gateway-jobs.service` (root) arbeitet Aufträge aus `/var/lib/ki-gateway/auftraege/jobs` ab: Geheimnisse, LiteLLM-Konfiguration, Caddy, Sicherung, Update. Die Web-App selbst hat keine Root-Rechte. |
+| Container | `docker compose` mit Projekt `kigw` in `/opt/ki-gateway` (`docker-compose.yml`, `.env`); auf dem Rechner sonst nur Docker |
+| HTTPS | `caddy` auf 443 (80 leitet um): `/v1/*` → LiteLLM, alles andere → Web-Oberfläche. Seine Verwaltung ist nur im eigenen Container erreichbar. |
+| LiteLLM + PostgreSQL | `litellm`, `db`, nur auf 127.0.0.1 und im internen Netz der Container |
+| Web-Oberfläche | `web` (Benutzer `kiweb`, nur lesbares Dateisystem, keine Docker-Rechte); liest die Datenbank mit eigenem Lesezugang (`kigw_read`, nur Abrechnungstabellen) |
+| kisync | `kisync` (Benutzer `kisync`); jede Minute und sofort nach Änderungen im Web |
+| Steuerung | `steuerung` (root) ist der einzige Teil mit Zugriff auf Docker: Aufträge aus dem Web (Geheimnisse, LiteLLM-Konfiguration, Caddy, Sicherung, Update), nachts die Löschfrist. Nur feste Aufträge, jede Angabe wird geprüft; keine offenen Ports. |
+| Abholung | `abholung`: SSH auf Port 2222, nur Benutzer `abholen` mit Schlüssel, nur `rrsync` (`/srv/kisync/keys` lesen, `/srv/kisync/termine` schreiben), fester Host-Schlüssel |
 | Einstellungen | `/var/lib/ki-gateway/web/settings.json` (keine Geheimnisse) |
-| Geheimnisse | `/etc/ki-gateway/secrets/<dienst>/` und `/opt/ki-gateway/litellm/.env`, jeweils 600 |
+| Geheimnisse | `/etc/ki-gateway/secrets/<dienst>/` und `/opt/ki-gateway/.env`, jeweils 600 |
 | linuxmuster | LDAPS mit festem Zertifikats-Fingerabdruck; Klarnamen nur in der Web-Oberfläche, LiteLLM kennt nur Pseudonyme |
-| Verteilung | Server holt per rsync/SSH ab; Konto `kisyncpull` darf nur `/srv/kisync/keys` lesen und `/srv/kisync/termine` schreiben (`rrsync`) |
-
-Programmdateien: `/opt/ki-gateway/releases/<version>`, aktiv ist `/opt/ki-gateway/current`.
+| Images | `ghcr.io/ahe-wara/ki-gateway:<version>` aus der GitHub-Pipeline; Datenbank, LiteLLM und Caddy mit festem Digest |
 
 ## Offen für den Echtbetrieb
 
-- Update-Pakete sind nicht signiert (nur Prüfsumme): nur Pakete von der Release-Seite hochladen (Admins können damit Code als root ausführen).
+- Update-Pakete sind nicht signiert (nur Prüfsumme, Herkunftsnachweis ab öffentlichem Repo): nur Pakete von der Release-Seite
+  hochladen. Wer Admin im Gateway ist, kann über ein Update beliebigen Code mit Docker-Rechten ausführen: Admin-Gruppe klein halten.
 - Logo: Die Adresse unter „Rollen“ lädt der Browser direkt; am besten ein Logo von der eigenen Schul-Webseite.
 - Löschfrist für Einzelbuchungen mit dem Datenschutzbeauftragten festlegen und unter „Budgets und Deckel → Datenschutz“ eintragen
   (nachts werden ältere Einzelbuchungen gelöscht, die Monatssummen bleiben für die Abrechnung).

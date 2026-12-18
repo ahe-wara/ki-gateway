@@ -13,7 +13,8 @@ import sys
 
 import pytest
 
-APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+# im Image: KIGW_APP=/app (Tests laufen gegen den Code im Image)
+APP = os.environ.get("KIGW_APP") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
 sys.path.insert(0, APP)
 
 import kigw  # noqa: E402
@@ -174,7 +175,8 @@ def umgebung(tmp_path, monkeypatch):
         "JOBS": basis / "auftraege/jobs", "JOBS_NEU": basis / "auftraege/neu", "UPLOADS": basis / "auftraege/uploads",
         "RESULTS": basis / "results", "BACKUPS": basis / "backups", "PUBLIC": basis / "public",
         "ARCHIVDIR": basis / "archiv",
-        "SECRETS": tmp_path / "secrets", "KEYDIR": tmp_path / "keys", "TERMINEDIR": tmp_path / "termine",
+        "SECRETS": tmp_path / "etc/secrets", "KEYDIR": tmp_path / "srv/keys", "TERMINEDIR": tmp_path / "srv/termine",
+        "SSHDIR": tmp_path / "etc/ssh", "LOGDIR": tmp_path / "log",
     }
     for name, pfad in werte.items():
         pfad.mkdir(parents=True, exist_ok=True)
@@ -182,7 +184,8 @@ def umgebung(tmp_path, monkeypatch):
     w, st = werte["WEBDIR"], werte["STATEDIR"]
     for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "SETUPCODE": w / "setup-code.sha256",
                        "STATE": st / "state.json", "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
-                       "SALTFILE": st / "salt", "ARCHIV": basis / "archiv/abrechnung.json"}.items():
+                       "SALTFILE": st / "salt", "ARCHIV": basis / "archiv/abrechnung.json",
+                       "STATUS": basis / "results/status.json", "LETZTER_LAUF": st / "letzter-lauf.json"}.items():
         monkeypatch.setattr(kigw, name, str(pfad))
     kigw.json_schreiben(kigw.SETTINGS, grundeinstellungen())
     monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))

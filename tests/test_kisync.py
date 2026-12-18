@@ -275,3 +275,16 @@ def test_lehrkraefte_abschalten_sperrt_alle(lauf, lehrkraefte, heute):
     einstellungen(lambda s: s["lehrkraefte"].update(aktiv=False))
     assert len(lauf(heute).pfade("/key/block")) == 2
     assert os.listdir(os.path.join(kigw.KEYDIR, "lehrkraefte")) == []
+
+
+def test_letzter_lauf_fuer_die_systemseite(umgebung, monkeypatch):
+    import json
+    monkeypatch.setattr(kisync, "main", lambda argv=None: None)
+    assert kisync.ein_lauf([]) is True
+    assert json.load(open(kigw.LETZTER_LAUF))["ergebnis"] == "ok"
+
+    def kaputt(argv=None):
+        raise RuntimeError("LDAP weg")
+    monkeypatch.setattr(kisync, "main", kaputt)
+    assert kisync.ein_lauf([]) is False
+    assert json.load(open(kigw.LETZTER_LAUF))["ergebnis"] == "Fehler: LDAP weg"

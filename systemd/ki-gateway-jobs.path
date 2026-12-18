@@ -1,9 +1,0 @@
-[Unit]
-Description=KI-Gateway Aufträge der Web-Oberfläche
-
-[Path]
-DirectoryNotEmpty=/var/lib/ki-gateway/auftraege/jobs
-Unit=ki-gateway-jobs.service
-
-[Install]
-WantedBy=paths.target

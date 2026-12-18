@@ -1,172 +1,152 @@
 #!/bin/bash
-# KI-Gateway installieren oder aktualisieren - Ubuntu 24.04, als root.
+# KI-Gateway installieren, reparieren oder eine Installation 0.9.x übernehmen - Ubuntu 24.04, als root.
 #
-#   sudo bash install.sh              Erstinstallation (oder Reparatur, beliebig oft ausführbar)
+#   sudo bash install.sh              Installation (beliebig oft ausführbar; auch Update von der Kommandozeile)
 #   sudo bash install.sh --neuer-code neuen Einrichtungscode ausgeben (Notfallzugang)
-#   install.sh --update [--litellm]   wird vom Update im Web aufgerufen
 #
-# Danach geht alles im Browser: Die Adresse und der einmalige Einrichtungscode stehen am Ende.
+# Auf dem Rechner bleiben nur Docker, /opt/ki-gateway (docker-compose.yml, .env) und die Daten unter
+# /var/lib/ki-gateway, /etc/ki-gateway und /srv/kisync. Alles andere läuft in Containern.
 set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 
 QUELLE=$(cd "$(dirname "$0")" && pwd)
-KGW_VERSION=$(tr -d '[:space:]' < "$QUELLE/VERSION")
-UPDATE=0; PULL=0; NUR_CODE=0
+VERSION=$(tr -d '[:space:]' < "$QUELLE/VERSION")
+OPT=/opt/ki-gateway
+ENV=$OPT/.env
+NUR_CODE=0
 for a in "$@"; do
   case "$a" in
-    --update) UPDATE=1 ;;
-    --litellm) PULL=1 ;;
     --neuer-code) NUR_CODE=1 ;;
+    --update) ;;                                    # Aufruf durch das Web-Update von 0.9.x
     *) echo "Unbekannte Option: $a"; exit 2 ;;
   esac
 done
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo aufrufen: sudo bash install.sh"; exit 1; }
 schritt() { echo "==> $*"; }
-
-OPT=/opt/ki-gateway
-BASIS=/var/lib/ki-gateway
-SECRETS=/etc/ki-gateway/secrets
-APP=$OPT/current/app
+dc() { docker compose --project-directory $OPT -p kigw "$@"; }
+steuerung() { dc exec -T steuerung python3 /app/helper.py "$@"; }
 
 if [ "$NUR_CODE" = 1 ]; then
-  echo "Einrichtungscode (einmalig gültig): $(python3 $APP/helper.py neuer-code)"
+  echo "Einrichtungscode (einmalig gültig): $(steuerung neuer-code)"
   exit 0
 fi
 
 OS=$(. /etc/os-release && echo "${ID:-?} ${VERSION_ID:-?}")
 case "$OS" in "ubuntu 24.04") ;; *) echo "Hinweis: getestet mit Ubuntu 24.04 (gefunden: $OS)" ;; esac
 
-# ---------------------------------------------------------------- 1. Pakete
-PAKETE="docker.io docker-compose-v2 caddy python3-flask python3-waitress python3-ldap3 python3-requests
-        python3-psycopg2 openssh-server rsync openssl curl"
-fehlend=""
-for p in $PAKETE; do
-  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed" || fehlend="$fehlend $p"
-done
-if [ -n "$fehlend" ]; then
-  schritt "Pakete installieren:$fehlend"
+# ---------------------------------------------------------------- 1. Docker
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+  schritt "Docker installieren"
   apt-get update -q
-  apt-get install -y -q $fehlend
+  apt-get install -y -q docker.io docker-compose-v2
 fi
-RRSYNC=$(command -v rrsync || true)
-[ -n "$RRSYNC" ] || { echo "rrsync fehlt (Paket rsync)"; exit 1; }
+systemctl enable --now docker.service >/dev/null 2>&1 || true
+docker info >/dev/null 2>&1 || { echo "Docker läuft nicht (systemctl status docker)."; exit 1; }
 
-# ---------------------------------------------------------------- 2. Benutzer
-schritt "Systembenutzer"
-getent group kigw >/dev/null || groupadd --system kigw
-for u in kisync kiweb; do
-  id "$u" &>/dev/null || useradd --system --user-group --home-dir /nonexistent --no-create-home \
-                                 --shell /usr/sbin/nologin "$u"
-  usermod -aG kigw "$u"
-done
-# Abholkonto für den Schulserver: darf per SSH-Schlüssel nur rrsync in zwei Ordnern
-id kisyncpull &>/dev/null || useradd --system --user-group --home-dir /var/lib/kisyncpull --create-home \
-                                     --shell /bin/sh kisyncpull
-usermod -p '*' kisyncpull
-
-# ---------------------------------------------------------------- 3. Ordner und Rechte
-install -d -m 0755 $OPT $OPT/releases $OPT/litellm /etc/ki-gateway /srv/kisync
-install -d -m 0750 -o root -g kigw $BASIS
-install -d -m 2750 -o kiweb -g kigw $BASIS/web
-install -d -m 2750 -o kisync -g kigw $BASIS/state
-chgrp -R kigw $BASIS/state; chmod g+r $BASIS/state/*.json 2>/dev/null || true
-install -d -m 0700 -o kiweb -g kiweb $BASIS/auftraege
-for d in jobs neu uploads; do install -d -m 0700 -o kiweb -g kiweb $BASIS/auftraege/$d; done
-install -d -m 0750 -o root -g kigw $BASIS/results $BASIS/archiv
-install -d -m 0750 -o root -g kiweb $BASIS/backups
-install -d -m 0755 -o root -g root $BASIS/public
-install -d -m 2750 -o kisync -g kisyncpull /srv/kisync/keys
-install -d -m 2750 -o kisyncpull -g kigw /srv/kisync/termine
-install -d -m 0750 -o kiweb -g kiweb /var/log/ki-gateway
-install -d -m 0755 $SECRETS
-install -d -m 0700 -o kisync -g kisync $SECRETS/kisync
-install -d -m 0700 -o kiweb -g kiweb $SECRETS/kiweb
-# Dateien, die kisync bereits angelegt hat, dürfen nicht zu offen sein
-find /srv/kisync/keys -type f -exec chmod 0640 {} + 2>/dev/null || true
-
-# ---------------------------------------------------------------- 4. Programm
-schritt "KI-Gateway $KGW_VERSION nach $OPT/releases/$KGW_VERSION"
-ZIEL=$OPT/releases/$KGW_VERSION
-if [ "$QUELLE" != "$ZIEL" ]; then
-  rm -rf "$ZIEL.neu"
-  cp -a "$QUELLE" "$ZIEL.neu"
-  rm -rf "$ZIEL"
-  mv "$ZIEL.neu" "$ZIEL"
+# ---------------------------------------------------------------- 2. Installation 0.9.x übernehmen
+ALT=0
+if [ -e /etc/systemd/system/ki-gateway-web.service ] || [ -d $OPT/releases ]; then
+  ALT=1
+  schritt "Installation $(cat $OPT/current/VERSION 2>/dev/null || echo 0.9) übernehmen (Daten und Keys bleiben)"
+  if [ -f $OPT/current/app/helper.py ] && ! systemctl is-active --quiet ki-gateway-jobs.service; then
+    python3 $OPT/current/app/helper.py backup || { echo "Sicherung fehlgeschlagen - Abbruch"; exit 1; }
+  fi
+  # alte Dienste anhalten; ki-gateway-jobs.service nicht, falls er uns gerade aufruft (Web-Update)
+  systemctl disable --now kisync.timer kisync.path ki-gateway-jobs.path ki-gateway-aufraeumen.timer \
+    ki-gateway-web.service caddy.service >/dev/null 2>&1 || true
+  systemctl stop kisync.service ki-gateway-aufraeumen.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/kisync.{service,timer,path} /etc/systemd/system/ki-gateway-*.{service,timer,path}
+  systemctl daemon-reload
+  if [ -f $OPT/litellm/.env ] && [ ! -f $ENV ]; then mv $OPT/litellm/.env $ENV; fi
+  rm -f $OPT/litellm/docker-compose.yml
+  # eigene Zertifizierungsstelle und Zertifikate von Caddy mitnehmen (Geräte, die ihr vertrauen, bleiben gültig)
+  if [ -d /var/lib/caddy/.local/share/caddy ] && [ ! -d /var/lib/ki-gateway/caddy/data/caddy ]; then
+    install -d -m 0700 /var/lib/ki-gateway/caddy/data
+    cp -a /var/lib/caddy/.local/share/caddy /var/lib/ki-gateway/caddy/data/caddy
+  fi
+  # Host-Schlüssel des Rechners für die Abholung übernehmen (Fingerabdruck bleibt gleich)
+  if [ ! -f /etc/ki-gateway/ssh/ssh_host_ed25519_key ] && [ -f /etc/ssh/ssh_host_ed25519_key ]; then
+    install -d -m 0755 /etc/ki-gateway/ssh
+    install -m 0600 /etc/ssh/ssh_host_ed25519_key /etc/ki-gateway/ssh/
+    install -m 0644 /etc/ssh/ssh_host_ed25519_key.pub /etc/ki-gateway/ssh/
+  fi
+  # altes Abholkonto stilllegen: die Abholung läuft jetzt über den Container (Port KIGW_SSH_PORT)
+  if [ -f /var/lib/kisyncpull/.ssh/authorized_keys ]; then
+    mv /var/lib/kisyncpull/.ssh/authorized_keys /var/lib/kisyncpull/.ssh/authorized_keys.bis-0.9
+  fi
 fi
-chown -R root:root "$ZIEL"
-chmod -R go-w,a+rX "$ZIEL"
-ln -sfn "$ZIEL" $OPT/current.neu
-mv -T $OPT/current.neu $OPT/current
-install -m 0755 "$ZIEL/ki-gateway" /usr/local/sbin/ki-gateway
 
-# ---------------------------------------------------------------- 5. Geheimnisse (nur beim ersten Mal erzeugt)
-schritt "Geheimnisse"
+# ---------------------------------------------------------------- 3. Konfiguration
+schritt "KI-Gateway $VERSION nach $OPT"
+install -d -m 0755 $OPT $OPT/litellm
+install -m 0644 "$QUELLE/docker-compose.yml" $OPT/docker-compose.yml
+install -m 0755 "$QUELLE/ki-gateway" /usr/local/sbin/ki-gateway
 zufall() { openssl rand -hex "${1:-24}"; }
-ENV=$OPT/litellm/.env
-if [ ! -s $ENV ]; then
-  ( umask 077
-    { echo "LITELLM_MASTER_KEY=sk-$(zufall)"; echo "LITELLM_SALT_KEY=sk-$(zufall)"; echo "POSTGRES_PASSWORD=$(zufall 16)"; } > $ENV )
-fi
-chown root:root $ENV; chmod 600 $ENV
-MASTER=$(sed -n 's/^LITELLM_MASTER_KEY=//p' $ENV)
-DBREAD=$(cat $SECRETS/kisync/db-read 2>/dev/null || zufall 16)
-geheim() {  # geheim DIENST NAME WERT
-  ( umask 077; printf '%s\n' "$3" > "$SECRETS/$1/$2.neu" )
-  chown "$1:$1" "$SECRETS/$1/$2.neu"; chmod 600 "$SECRETS/$1/$2.neu"; mv "$SECRETS/$1/$2.neu" "$SECRETS/$1/$2"
+( umask 077; touch $ENV )
+setze() {  # setze NAME WERT [leer]: mit "leer" nur, wenn noch nicht gesetzt
+  if grep -q "^$1=" $ENV; then
+    [ "${3:-}" = leer ] || sed -i "s|^$1=.*|$1=$2|" $ENV
+  else
+    echo "$1=$2" >> $ENV
+  fi
 }
-for d in kisync kiweb; do
-  geheim $d master-key "$MASTER"
-  geheim $d db-read "$DBREAD"
-done
-[ -s $SECRETS/kiweb/web-secret ] || geheim kiweb web-secret "$(zufall 32)"
-for s in keys termine; do
-  k=$SECRETS/kiweb/verteilung_$s
-  [ -f $k ] || ssh-keygen -q -t ed25519 -N '' -C "ki-gateway-$s" -f $k
-  chown kiweb:kiweb $k $k.pub; chmod 600 $k; chmod 644 $k.pub
-done
-install -d -m 0755 -o root -g root /var/lib/kisyncpull/.ssh
-{ echo "command=\"$RRSYNC -ro /srv/kisync/keys\",restrict $(cat $SECRETS/kiweb/verteilung_keys.pub)"
-  echo "command=\"$RRSYNC -wo /srv/kisync/termine\",restrict $(cat $SECRETS/kiweb/verteilung_termine.pub)"
-} > /var/lib/kisyncpull/.ssh/authorized_keys
-chmod 644 /var/lib/kisyncpull/.ssh/authorized_keys
+setze LITELLM_MASTER_KEY "sk-$(zufall)" leer
+setze LITELLM_SALT_KEY "sk-$(zufall)" leer
+setze POSTGRES_PASSWORD "$(zufall 16)" leer
+setze KIGW_SSH_PORT 2222 leer
+setze TZ "$(timedatectl show -p Timezone --value 2>/dev/null || echo Europe/Berlin)" leer
+setze KIGW_VERSION "$VERSION"
+chown root:root $ENV; chmod 600 $ENV
 
-# ---------------------------------------------------------------- 6. Dienste
-schritt "systemd-Dienste"
-install -m 0644 "$ZIEL"/systemd/* /etc/systemd/system/
-install -m 0644 "$ZIEL/litellm/docker-compose.yml" $OPT/litellm/docker-compose.yml
-[ -f $OPT/litellm/config.yaml ] || echo '{"model_list": []}' > $OPT/litellm/config.yaml
-systemctl daemon-reload
-systemctl enable --now docker.service ssh.service >/dev/null 2>&1 || systemctl enable --now docker.service
-systemctl enable caddy.service >/dev/null 2>&1
-systemctl enable --now kisync.timer kisync.path ki-gateway-jobs.path ki-gateway-aufraeumen.timer >/dev/null 2>&1
-systemctl enable ki-gateway-web.service >/dev/null 2>&1
-systemctl restart ki-gateway-web.service
-
-if [ "$PULL" = 1 ]; then
-  schritt "LiteLLM-Image aktualisieren"
-  docker compose --project-directory $OPT/litellm -p kigw pull -q
+# ---------------------------------------------------------------- 4. Images
+IMAGE=$(sed -n 's/^KIGW_IMAGE=//p' $ENV); IMAGE=${IMAGE:-ghcr.io/ahe-wara/ki-gateway}
+if ls "$QUELLE"/images/*.tar >/dev/null 2>&1; then
+  schritt "Image aus dem Paket laden"
+  for i in "$QUELLE"/images/*.tar; do docker load -q -i "$i"; done
+elif ! docker image inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+  schritt "Image $IMAGE:$VERSION holen"
+  docker pull -q "$IMAGE:$VERSION"
 fi
-schritt "LiteLLM, Datenbank und HTTPS starten (beim ersten Mal werden ca. 2 GB geladen)"
-python3 $APP/helper.py apply --warten
+schritt "Datenbank, LiteLLM und Caddy holen (beim ersten Mal ca. 2 GB)"
+dc pull -q db litellm caddy
 
-# ---------------------------------------------------------------- 7. Ausgabe
-if [ "$UPDATE" = 1 ]; then
-  echo "Version $KGW_VERSION installiert."
-  exit 0
+# ---------------------------------------------------------------- 5. Start
+schritt "Ordner, Rechte und Geheimnisse"
+dc run --rm --no-deps steuerung python3 /app/helper.py vorbereiten
+schritt "Container starten"
+dc up -d --remove-orphans
+schritt "Einstellungen anwenden"
+steuerung apply --warten
+
+if [ "$ALT" = 1 ]; then
+  if systemctl is-active --quiet ki-gateway-jobs.service; then
+    # Aufruf durch das Web-Update von 0.9.x: dessen Ergebnisdateien danach noch richten und Reste entfernen
+    systemd-run --quiet --on-active=180 --unit "ki-gateway-uebernahme-$$" /bin/sh -c \
+      "docker compose --project-directory $OPT -p kigw run --rm --no-deps steuerung python3 /app/helper.py vorbereiten; rm -rf $OPT/releases $OPT/current $OPT/update-*" || true
+  else
+    rm -rf $OPT/releases $OPT/current    # Programmdateien von 0.9.x (Daten bleiben)
+  fi
 fi
-FERTIG=$(python3 -c "import sys; sys.path.insert(0,'$APP'); import kigw; print(kigw.lade_settings()['einrichtung_fertig'])")
+
+# ---------------------------------------------------------------- 6. Ausgabe
+FERTIG=$(curl -fsS -m 10 http://127.0.0.1:8080/health 2>/dev/null | grep -o '"einrichtung_fertig": *true' || true)
 IPS=$(ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {split($4,a,"/"); print a[1]}')
 echo
 echo "================================================================"
-echo " KI-Gateway $KGW_VERSION ist installiert."
+echo " KI-Gateway $VERSION läuft."
 echo
 echo " Im Browser öffnen (die Zertifikatswarnung beim ersten Aufruf bestätigen):"
 for ip in $IPS; do echo "   https://$ip"; done
-if [ "$FERTIG" = "False" ]; then
+if [ -z "$FERTIG" ]; then
   echo
-  echo " Einrichtungscode (einmalig): $(python3 $APP/helper.py neuer-code)"
+  echo " Einrichtungscode (einmalig): $(steuerung neuer-code)"
   echo " Der Assistent führt durch linuxmuster, Anbieter und Modelle, HTTPS, Budgets und Rollen."
 else
   echo " Die Einrichtung ist abgeschlossen. Notfallzugang: sudo ki-gateway neuer-code"
+fi
+if [ "$ALT" = 1 ]; then
+  echo
+  echo " Übernommen von 0.9: Bitte unter Einstellungen → Verteilung das Server-Skript neu laden und auf dem"
+  echo " linuxmuster-Server ausführen (die Abholung läuft jetzt über Port $(sed -n 's/^KIGW_SSH_PORT=//p' $ENV))."
 fi
 echo "================================================================"

@@ -1,0 +1,17 @@
+# Abholung durch den linuxmuster-Server: nur Benutzer abholen, nur per Schlüssel, nur rrsync (authorized_keys)
+Port 22
+HostKey /etc/ki-gateway/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/ki-gateway/ssh/authorized_keys
+AllowUsers abholen
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+PermitTunnel no
+PrintMotd no
+UsePAM no
+PidFile /run/sshd.pid

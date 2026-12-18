@@ -1,7 +1,7 @@
 name: Release
 
-# Ein Tag v<VERSION> (z. B. v0.9.2) baut das Paket auf GitHub, prüft es vorher und legt das Release an.
-# Paket und Prüfsumme entstehen nur hier, nicht auf einem Arbeitsrechner.
+# Ein Tag v<VERSION> (z. B. v1.0.0) baut Image und Paket auf GitHub, prüft vorher und legt das Release an.
+# Image (ghcr.io) und Paket entstehen nur hier, nicht auf einem Arbeitsrechner.
 on:
   push:
     tags: ["v*"]
@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write        # Release anlegen
+      packages: write        # Image nach ghcr.io
       id-token: write        # Herkunftsnachweis
       attestations: write
     steps:
@@ -31,13 +32,35 @@ jobs:
           awk -v v="$V" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then echo "::error::CHANGELOG.md hat keinen Abschnitt ## $V"; exit 1; fi
           echo "V=$V" >> "$GITHUB_ENV"
-      - name: Paket bauen
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Image bauen (vorher Unit-Tests im selben Build)
+        run: |
+          docker build --target test --build-arg VERSION="$V" .
+          docker build --build-arg VERSION="$V" -t "$IMAGE:$V" .
+      - name: Image veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "$IMAGE:$V"
+          DIGEST=$(docker image inspect "$IMAGE:$V" --format '{{ index .RepoDigests 0 }}' | cut -d@ -f2)
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          printf '\nImage: `%s:%s@%s`\n' "$IMAGE" "$V" "$DIGEST" >> notes.md
+          docker logout ghcr.io
+      - name: Paket bauen (mit Image, für Installation ohne ghcr.io)
         run: mkdir -p dist && bash make-release.sh dist
-      - name: Herkunftsnachweis (nur bei öffentlichem Repo verfügbar)
+      - name: Herkunftsnachweis Paket (nur bei öffentlichem Repo verfügbar)
         if: github.event.repository.visibility == 'public'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/ki-gateway-*.tar.gz
+      - name: Herkunftsnachweis Image (nur bei öffentlichem Repo verfügbar)
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
       - name: Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}

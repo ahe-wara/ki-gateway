@@ -14,7 +14,7 @@ SCHLUESSEL
 cat > /root/.ssh/ki-gateway_termine <<'SCHLUESSEL'
 {{ key_termine }}
 SCHLUESSEL
-echo '{{ gw }} {{ hostkey }}' > /root/.ssh/ki-gateway_known_hosts )
+echo '{% if port == 22 %}{{ gw }}{% else %}[{{ gw }}]:{{ port }}{% endif %} {{ hostkey }}' > /root/.ssh/ki-gateway_known_hosts )
 
 cat > /usr/local/sbin/ki-gateway-verteilen.sh <<'SKRIPT'
 #!/bin/bash
@@ -25,11 +25,11 @@ cat > /usr/local/sbin/ki-gateway-verteilen.sh <<'SKRIPT'
 #     und entfernt Dateien von Personen, die nicht mehr dabei sind
 # Das Gateway hat keine Rechte auf dem Server: der Server holt ab.
 set -u
-GW=kisyncpull@{{ gw }}
+GW=abholen@{{ gw }}
 TERMINE={{ csv }}
 ABLAGE=/var/lib/ki-gateway-verteilung
 LISTE=$ABLAGE/.verteilt
-SSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/ki-gateway_known_hosts"
+SSH="ssh -p {{ port }} -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/ki-gateway_known_hosts"
 
 mkdir -p "$ABLAGE/keys" && chmod 700 "$ABLAGE"
 

@@ -2,19 +2,27 @@
 <div class="karte"><h1>System</h1>
 <div class="feld"><label>KI-Gateway</label><b>Version {{ version }}</b></div>
 <div class="feld"><label>LiteLLM</label><span>{{ lite }}</span></div>
-<div class="feld"><label>Letzter Abgleich (kisync)</label><span>{{ kisync.ExecMainExitTimestamp or '-' }} ({{ kisync.Result }})</span></div>
-{% for d, s in dienste.items() %}<div class="feld"><label>{{ d }}</label><span class="status {{ 'an' if s == 'active' else 'aus' }}">{{ s }}</span></div>{% endfor %}
+<div class="feld"><label>Letzter Abgleich (kisync)</label><span>{{ lauf.zeit or '-' }} {% if lauf.ergebnis %}({{ lauf.ergebnis }}){% endif %}</span></div>
+{% for d, s in dienste.items() %}<div class="feld"><label>{{ d }}</label><span class="status {{ 'an' if s.startswith('running') else 'aus' }}">{{ s }}</span></div>{% endfor %}
+{% if not dienste %}<p class="hinweis">Die Steuerung hat noch keinen Zustand gemeldet.</p>{% elif stand %}<p class="hinweis">Stand {{ stand }}</p>{% endif %}
 </div>
 <div class="karte"><h2>Update installieren</h2>
-<p class="hinweis">Vorher wird automatisch gesichert (Datenbank-Dump und Zustand). Klappt das Update nicht, ist die vorige Version sofort wieder aktiv.</p>
+<p class="hinweis">Vorher wird automatisch gesichert (Datenbank-Dump und Zustand). Klappt das Update nicht, laufen sofort wieder die vorigen Images.</p>
+<form method="post" action="{{ url_for('system_update') }}" class="zeile"
+ onsubmit="return confirm('Update jetzt installieren? Die Seite ist dabei kurz nicht erreichbar.')">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input name="version" placeholder="Version, z. B. 1.0.0" required pattern="v?[0-9][0-9A-Za-z.+\-]{0,30}" style="max-width:14rem">
+<label><input type="checkbox" name="aelter" value="1"> auch zurückgehen</label>
+<button class="knopf">Online aktualisieren</button></form>
+<p class="hinweis">Holt das Image der Version von ghcr.io (Release-Seite des Projekts). Ohne Internet oder bei einem privaten Repository: Paket hochladen.</p>
 <form method="post" action="{{ url_for('system_update') }}" enctype="multipart/form-data" class="zeile"
  onsubmit="return confirm('Update jetzt installieren? Die Seite ist dabei kurz nicht erreichbar.')">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <input type="file" name="paket" accept=".tar.gz,.gz" required>
 <label><input type="checkbox" name="aelter" value="1"> auch eine ältere oder gleiche Version installieren (zurückgehen)</label>
-<button class="knopf">Update installieren</button></form>
+<button class="knopf hell">Paket installieren</button></form>
 <p class="hinweis">Pakete nur von der Release-Seite des Projekts verwenden. Die SHA-256-Prüfsumme des Pakets steht im Protokoll des Updates;
-sie muss mit der Datei <code>.sha256</code> des Releases übereinstimmen. Die LiteLLM-Version ist fest im Paket hinterlegt.</p></div>
+sie muss mit der Datei <code>.sha256</code> des Releases übereinstimmen.</p></div>
 <div class="karte"><h2>Sicherungen</h2>
 <form method="post" action="{{ url_for('system_sicherung') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <button class="knopf hell">Sicherung jetzt erstellen</button></form>

@@ -1,8 +1,0 @@
-[Unit]
-Description=KI-Gateway Aufträge ausführen (root: Geheimnisse, LiteLLM, HTTPS, Sicherung, Update)
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 /opt/ki-gateway/current/app/helper.py jobs
-TimeoutStartSec=45min

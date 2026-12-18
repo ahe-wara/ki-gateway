@@ -1,8 +1,8 @@
 # Meldet neue Versionen per Pull Request; die Prüfung läuft dann automatisch mit.
 version: 2
 updates:
-  - package-ecosystem: docker-compose        # LiteLLM und PostgreSQL in litellm/docker-compose.yml
-    directory: /litellm
+  - package-ecosystem: docker-compose        # PostgreSQL, LiteLLM und Caddy in docker-compose.yml
+    directory: /
     schedule:
       interval: weekly
       day: monday
@@ -11,7 +11,14 @@ updates:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
     commit-message:
-      prefix: "LiteLLM/Postgres"
+      prefix: "Container"
+  - package-ecosystem: docker                # Basis-Image (Debian) im Dockerfile
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "Basis-Image"
   - package-ecosystem: github-actions
     directory: /
     schedule:

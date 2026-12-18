@@ -1,0 +1,129 @@
+# KI-Gateway - alle Teile als Container. Liegt mit .env in /opt/ki-gateway; nicht von Hand ändern
+# (install.sh und das Update im Web schreiben die Datei neu). Geheimnisse und Version stehen in .env.
+name: kigw
+
+x-gateway: &gateway
+  image: ${KIGW_IMAGE:-ghcr.io/ahe-wara/ki-gateway}:${KIGW_VERSION:?KIGW_VERSION fehlt in .env}
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+x-eingeschraenkt: &eingeschraenkt
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+services:
+  db:
+    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt in .env}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      retries: 20
+
+  litellm:
+    # feste, mit dem Gateway getestete Version (LiteLLM 1.114.1); wechselt nur mit einem Gateway-Update
+    image: ghcr.io/berriai/litellm:main-stable@sha256:978a6546f3789c5632eed2416c3fd9e908632d7ce330ab9ba3d48fe1022029d6
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@db:5432/litellm
+      STORE_MODEL_IN_DB: "False"
+    ports: ["127.0.0.1:4000:4000"]
+    volumes: [./litellm/config.yaml:/app/config.yaml:ro]
+    depends_on: {db: {condition: service_healthy}}
+
+  caddy:
+    # HTTPS nach außen; Caddyfile erzeugt die Steuerung aus den Einstellungen im Web
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment: {TZ: "${TZ:-Europe/Berlin}"}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - /var/lib/ki-gateway/caddy/conf:/etc/caddy:ro
+      - /var/lib/ki-gateway/caddy/data:/data
+      - /etc/ki-gateway/tls:/etc/ki-gateway/tls:ro
+    depends_on: [web, litellm]
+
+  web:
+    <<: [*gateway, *eingeschraenkt]
+    command: ["web"]
+    user: "10001:10001"
+    group_add: ["10000"]
+    environment:
+      TZ: "${TZ:-Europe/Berlin}"
+      KIGW_WEB_HOST: 0.0.0.0
+      KIGW_LITELLM_URL: http://litellm:4000
+      KIGW_DB_HOST: db
+      KIGW_SSH_PORT: "${KIGW_SSH_PORT:-2222}"
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - /var/lib/ki-gateway/web:/var/lib/ki-gateway/web
+      - /var/lib/ki-gateway/auftraege:/var/lib/ki-gateway/auftraege
+      - /var/lib/ki-gateway/state:/var/lib/ki-gateway/state:ro
+      - /var/lib/ki-gateway/results:/var/lib/ki-gateway/results:ro
+      - /var/lib/ki-gateway/archiv:/var/lib/ki-gateway/archiv:ro
+      - /var/lib/ki-gateway/backups:/var/lib/ki-gateway/backups:ro
+      - /var/lib/ki-gateway/public:/var/lib/ki-gateway/public:ro
+      - /srv/kisync/termine:/srv/kisync/termine:ro
+      - /etc/ki-gateway/secrets/kiweb:/etc/ki-gateway/secrets/kiweb:ro
+      - /etc/ki-gateway/ssh:/etc/ki-gateway/ssh:ro
+      - /var/log/ki-gateway:/var/log/ki-gateway
+    depends_on: [litellm]
+
+  kisync:
+    <<: [*gateway, *eingeschraenkt]
+    command: ["kisync"]
+    user: "10002:10002"
+    group_add: ["10000"]
+    environment:
+      TZ: "${TZ:-Europe/Berlin}"
+      KIGW_LITELLM_URL: http://litellm:4000
+      KIGW_DB_HOST: db
+      RUNTIME_DIRECTORY: /tmp
+    volumes:
+      - /var/lib/ki-gateway/web:/var/lib/ki-gateway/web:ro
+      - /var/lib/ki-gateway/state:/var/lib/ki-gateway/state
+      - /srv/kisync/keys:/srv/kisync/keys
+      - /srv/kisync/termine:/srv/kisync/termine:ro
+      - /etc/ki-gateway/secrets/kisync:/etc/ki-gateway/secrets/kisync:ro
+    depends_on: [litellm]
+
+  abholung:
+    # SSH nur für den linuxmuster-Server: rrsync liest keys/ bzw. schreibt termine/ (siehe authorized_keys)
+    <<: *gateway
+    command: ["abholung"]
+    environment: {TZ: "${TZ:-Europe/Berlin}"}
+    ports: ["${KIGW_SSH_PORT:-2222}:22"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /etc/ki-gateway/ssh:/etc/ki-gateway/ssh:ro
+      - /srv/kisync/keys:/srv/kisync/keys:ro
+      - /srv/kisync/termine:/srv/kisync/termine
+
+  steuerung:
+    # Einziger Teil mit Zugriff auf Docker: Aufträge aus dem Web (Einstellungen anwenden, Keys, Sicherung,
+    # Update), Löschfrist nachts. Keine offenen Ports; Host-Netz nur, um die eigenen Adressen zu sehen.
+    <<: *gateway
+    command: ["steuerung"]
+    network_mode: host
+    environment: {TZ: "${TZ:-Europe/Berlin}"}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/ki-gateway:/opt/ki-gateway
+      - /var/lib/ki-gateway:/var/lib/ki-gateway
+      - /etc/ki-gateway:/etc/ki-gateway
+      - /srv/kisync:/srv/kisync
+      - /var/log/ki-gateway:/var/log/ki-gateway
+
+volumes:
+  pgdata:

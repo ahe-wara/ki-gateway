@@ -1,9 +1,10 @@
 """Gemeinsame Bausteine für KI-Gateway: Pfade, Einstellungen, Geheimnisse, LDAPS, Datenbank, Aufträge.
 
-Rollen der Dienste:
-  kiweb   - Web-Oberfläche (schreibt settings.json, web.json, legt Aufträge ab)
-  kisync  - Abgleich linuxmuster -> LiteLLM (schreibt state/)
-  root    - ki-gateway-jobs.service (helper.py): Geheimnisse, LiteLLM, Caddy, Update, Sicherung
+Teile (je ein Container, siehe docker-compose.yml):
+  web        - kiweb: Web-Oberfläche (schreibt settings.json, web.json, legt Aufträge ab), keine Docker-Rechte
+  kisync     - kisync: Abgleich linuxmuster -> LiteLLM (schreibt state/ und die Zugangsdateien)
+  steuerung  - root mit Docker (helper.py): Geheimnisse, LiteLLM, Caddy, Update, Sicherung, Löschfrist
+  abholung   - SSH für den linuxmuster-Server (nur rrsync)
 """
 import copy
 import datetime as dt
@@ -31,7 +32,9 @@ AUFTRAEGE = f"{BASIS}/auftraege"         # gehört kiweb (ein Ordner = ein Mount
 JOBS = f"{AUFTRAEGE}/jobs"               # Aufträge an den Root-Dienst (Path-Unit)
 JOBS_NEU = f"{AUFTRAEGE}/neu"            # hier entstehen Aufträge, bevor sie nach jobs/ wandern
 UPLOADS = f"{AUFTRAEGE}/uploads"         # hochgeladene Update-Pakete
-RESULTS = f"{BASIS}/results"             # Antworten des Root-Dienstes
+RESULTS = f"{BASIS}/results"             # Antworten der Steuerung
+STATUS = f"{RESULTS}/status.json"        # Zustand der Container (schreibt die Steuerung)
+LETZTER_LAUF = f"{BASIS}/state/letzter-lauf.json"   # letzter Abgleich (schreibt kisync)
 BACKUPS = f"{BASIS}/backups"
 ARCHIVDIR = f"{BASIS}/archiv"            # Monatssummen der Abrechnung (root, für kigw lesbar)
 ARCHIV = f"{ARCHIVDIR}/abrechnung.json"
@@ -40,9 +43,14 @@ SETUPCODE = f"{WEBDIR}/setup-code.sha256"
 SECRETS = "/etc/ki-gateway/secrets"      # je Dienst ein Ordner, Dateien 600
 KEYDIR = "/srv/kisync/keys"              # Zugangsdateien zum Abholen durch den Schulserver
 TERMINEDIR = "/srv/kisync/termine"       # KI-Termine.csv vom Schulserver
-LITELLM_URL = "http://127.0.0.1:4000"
+LITELLM_URL = os.environ.get("KIGW_LITELLM_URL", "http://127.0.0.1:4000")
+DB_HOST = os.environ.get("KIGW_DB_HOST", "127.0.0.1")
+IMAGE = os.environ.get("KIGW_IMAGE", "ghcr.io/ahe-wara/ki-gateway")
+LOGDIR = "/var/log/ki-gateway"
+SSHDIR = "/etc/ki-gateway/ssh"           # Host-Schlüssel und authorized_keys der Abholung
 APPDIR = os.path.dirname(os.path.abspath(__file__))
-RELEASE = os.path.dirname(APPDIR)
+# VERSION liegt im Image neben dem Code (/app), im Quellbaum eine Ebene höher
+RELEASE = APPDIR if os.path.exists(os.path.join(APPDIR, "VERSION")) else os.path.dirname(APPDIR)
 
 STANDARD = {
     "einrichtung_fertig": False,
@@ -303,7 +311,7 @@ def ldap_dienst(S, dienst):
 # ---------------------------------------------------------------- Datenbank (nur lesen)
 def sql(dienst, abfrage, params=()):
     import psycopg2
-    conn = psycopg2.connect(host="127.0.0.1", port=5432, dbname="litellm", user="kigw_read",
+    conn = psycopg2.connect(host=DB_HOST, port=5432, dbname="litellm", user="kigw_read",
                             password=geheimnis("db-read", dienst), connect_timeout=5)
     try:
         with conn.cursor() as cur:
@@ -328,7 +336,7 @@ def ausgaben_seit(dienst, seit, nur_team=None, ohne_team=None):
 
 # ---------------------------------------------------------------- Aufträge an den Root-Dienst
 def auftrag(aktion, daten=None, warten=0):
-    """Auftrag ablegen (Path-Unit startet ki-gateway-jobs.service). Mit warten>0 auf das Ergebnis warten."""
+    """Auftrag an die Steuerung ablegen (sie sieht alle 2 Sekunden nach). Mit warten>0 auf das Ergebnis warten."""
     jid = f"{int(time.time())}-{secrets.token_hex(6)}"
     tmp = os.path.join(JOBS_NEU, jid + ".json")
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

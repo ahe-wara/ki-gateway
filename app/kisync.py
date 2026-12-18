@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """kisync - linuxmuster-Projekte mit LiteLLM-Keys abgleichen. Läuft als Benutzer kisync.
 
-Angestoßen von kisync.timer (jede Minute) und kisync.path (Änderung an web.json/settings.json).
+Läuft als eigener Container (--schleife): jede Minute und sofort nach Änderungen an web.json/settings.json.
 Alle Einstellungen kommen aus /var/lib/ki-gateway/settings.json (Web-Oberfläche „Einstellungen“).
 
 Je Projekt (Präfix p_ki_ aus den Einstellungen, Terminliste oder Kalender der Seite „KI-Zugang“):
@@ -110,8 +110,8 @@ def pseudonym(salt, projekt, sam):
 
 
 def schreibe(pfad, inhalt):
-    """Datei nur schreiben, wenn sich der Inhalt ändert. Der Ordner hat setgid kisyncpull,
-    die Datei ist damit für das Abholkonto lesbar (640)."""
+    """Datei nur schreiben, wenn sich der Inhalt ändert. Der Ordner hat setgid abholen,
+    die Datei ist damit für die Abholung lesbar (640)."""
     if os.path.exists(pfad) and open(pfad).read() == inhalt:
         return
     tmp = pfad + ".tmp"
@@ -450,9 +450,35 @@ def main(argv=None):
         kigw.json_schreiben(kigw.STATE, state, 0o640)
 
 
-if __name__ == "__main__":
+def ein_lauf(argv=None):
+    """Ein Abgleich; Ergebnis für die Seite „System“ festhalten."""
     try:
-        main()
+        main(argv)
+        ergebnis = "ok"
     except Exception as e:  # noqa: BLE001
         log(f"FEHLER: {e}")
-        sys.exit(1)
+        ergebnis = f"Fehler: {e}"[:300]
+    try:
+        kigw.json_schreiben(kigw.LETZTER_LAUF, {"zeit": f"{dt.datetime.now():%d.%m.%Y %H:%M:%S}", "ergebnis": ergebnis}, 0o640)
+    except OSError:
+        pass
+    return ergebnis == "ok"
+
+
+def schleife(takt=60, pruefen=3):
+    """Dauerbetrieb im Container: jede Minute, sofort nach Änderungen im Web."""
+    import time
+    beobachtet = (kigw.SETTINGS, kigw.WEBDATA)
+    stand = lambda: tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in beobachtet)
+    while True:
+        vorher = stand()
+        ein_lauf([])
+        ende = time.time() + takt
+        while time.time() < ende and stand() == vorher:
+            time.sleep(pruefen)
+
+
+if __name__ == "__main__":
+    if "--schleife" in sys.argv:
+        schleife()
+    sys.exit(0 if ein_lauf() else 1)

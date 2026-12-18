@@ -12,20 +12,17 @@ permissions:
 
 jobs:
   tests:
-    # dieselbe Ubuntu-Version und dieselben Pakete wie auf dem Gateway
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Pakete
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-pytest python3-flask python3-ldap3 python3-psycopg2 \
-            python3-requests python3-waitress shellcheck
       - name: Codeprüfung (ruff)
         run: pipx run ruff==0.17.8 check --output-format github .
-      - name: Unit-Tests
-        run: /usr/bin/python3 -m pytest -q tests
       - name: Shell-Skripte
-        run: shellcheck -S warning install.sh ki-gateway make-release.sh
+        run: shellcheck -S warning install.sh ki-gateway make-release.sh app/start.sh
+      - name: Compose-Datei
+        run: touch .env && KIGW_VERSION=0.0.0 POSTGRES_PASSWORD=x docker compose -f docker-compose.yml config -q
+      - name: Image bauen, Unit-Tests im Image
+        # die Tests laufen im selben Image (gleiche Schichten), das die Release-Pipeline veröffentlicht
+        run: docker build --target test --build-arg VERSION="$(cat VERSION)" .

@@ -122,7 +122,7 @@ def test_caddy_selbst_signiert(caddy):
     c = caddy(hostname="ki.schule.test", modus="intern")
     assert "ki.schule.test {\n\ttls internal\n\timport ki\n}" in c
     assert "https://10.0.0.6, https://localhost {" in c
-    assert "handle /v1/* {" in c and "reverse_proxy 127.0.0.1:4000" in c
+    assert "handle /v1/* {" in c and "reverse_proxy litellm:4000" in c and "reverse_proxy web:8080" in c
     assert "trusted_proxies" not in c
 
 
@@ -174,9 +174,70 @@ def test_geheimnis_wird_getrimmt():
     assert helper.pruefe_geheimnis("  sk-abc  ") == "sk-abc"
 
 
-def test_caddy_verwaltung_nur_ueber_socket(caddy):
+def test_caddy_verwaltung_bleibt_im_container(caddy):
+    # Standard: localhost:2019 im Caddy-Container, von Web und kisync aus nicht erreichbar; nie nach außen
     c = caddy(hostname="ki.schule.test", modus="intern")
-    assert "\tadmin unix//var/lib/caddy/admin.sock\n" in c
+    assert "admin" not in c and "2019" not in c
+
+
+# ---------------------------------------------------------------- Vorbereiten (Installation, Update, Übernahme)
+@pytest.fixture
+def vorbereitet(umgebung, monkeypatch):
+    opt = umgebung / "opt"
+    opt.mkdir()
+    (opt / ".env").write_text("LITELLM_MASTER_KEY=sk-master\nPOSTGRES_PASSWORD=pw\nKIGW_VERSION=1.0.0\n")
+    for name, wert in {"OPT": opt, "ENV": opt / ".env", "LITELLM_DIR": opt / "litellm", "TLS_DIR": umgebung / "etc/tls",
+                       "CADDYDIR": umgebung / "ki-gateway/caddy",
+                       "CADDYFILE": umgebung / "ki-gateway/caddy/conf/Caddyfile"}.items():
+        monkeypatch.setattr(helper, name, str(wert))
+    besitzer = {}
+    monkeypatch.setattr(helper.os, "chown", lambda p, u, g: besitzer.__setitem__(str(p), (u, g)))
+    monkeypatch.setattr(helper, "eigene_ips", lambda: ["10.0.0.6"])
+    monkeypatch.setattr(helper.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": helper.UID[n]})())
+    monkeypatch.setattr(helper.grp, "getgrnam", lambda n: type("G", (), {"gr_gid": helper.UID[n]})())
+    helper.vorbereiten()
+    return besitzer
+
+
+def test_vorbereiten_geheimnisse_und_abholung(vorbereitet):
+    import os
+    assert kigw.geheimnis("master-key", "kiweb") == kigw.geheimnis("master-key", "kisync") == "sk-master"
+    assert len(kigw.geheimnis("web-secret", "kiweb")) == 64
+    ak = open(os.path.join(kigw.SSHDIR, "authorized_keys")).read().splitlines()
+    assert ak[0].startswith(f'command="/usr/bin/rrsync -ro {kigw.KEYDIR}",restrict ssh-ed25519 ')
+    assert ak[1].startswith(f'command="/usr/bin/rrsync -wo {kigw.TERMINEDIR}",restrict ssh-ed25519 ')
+    assert oct(os.stat(os.path.join(kigw.SSHDIR, "ssh_host_ed25519_key")).st_mode & 0o777) == "0o600"
+    assert os.path.exists(helper.CADDYFILE) and os.path.exists(os.path.join(helper.LITELLM_DIR, "config.yaml"))
+
+
+def test_vorbereiten_rechte(vorbereitet):
+    import os
+    U = helper.UID
+    assert vorbereitet[kigw.WEBDIR] == (U["kiweb"], U["kigw"])
+    assert vorbereitet[kigw.KEYDIR] == (U["kisync"], U["abholen"])        # nur die Abholung liest die Keys
+    assert vorbereitet[kigw.TERMINEDIR] == (U["abholen"], U["kigw"])
+    assert vorbereitet[os.path.join(kigw.SECRETS, "kiweb", "master-key.neu")] == (U["kiweb"], U["kiweb"])  # vor rename
+    assert oct(os.stat(kigw.KEYDIR).st_mode & 0o7777) == "0o2750"
+
+
+def test_vorbereiten_mehrfach_ohne_schaden(vorbereitet):
+    vorher = kigw.geheimnis("web-secret", "kiweb"), kigw.geheimnis("db-read", "kisync")
+    helper.vorbereiten()
+    assert (kigw.geheimnis("web-secret", "kiweb"), kigw.geheimnis("db-read", "kisync")) == vorher
+
+
+def test_vorbereiten_ohne_env_bricht_ab(vorbereitet):
+    open(helper.ENV, "w").close()
+    with pytest.raises(kigw.Fehler, match="install.sh"):
+        helper.vorbereiten()
+
+
+@pytest.mark.parametrize("version", ["0.9.4", "1.0.0-rc1", "kaputt;rm"])
+def test_update_verweigert_aeltere_und_ungueltige_versionen(umgebung, monkeypatch, version):
+    monkeypatch.setattr(kigw, "version", lambda *a: "1.0.0-rc1")
+    monkeypatch.setattr(helper, "run", lambda *a, **k: pytest.fail("Docker aufgerufen"))
+    with pytest.raises(kigw.Fehler):
+        helper.update(version=version)
 
 
 # ---------------------------------------------------------------- Löschfrist
