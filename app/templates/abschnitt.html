@@ -138,6 +138,12 @@ mit „X-Forwarded-For“ und <code>timeout server</code> von mindestens 300 Sek
 <div class="feld"><label>Monatsdeckel alle Lehrkräfte</label><span><input type="text" name="lk_deckel" value="{{ LK.deckel_monat|euro }}" size="7"> € (zählt nicht zum Schul-Deckel)</span></div>
 <div class="feld"><label>Nur Mitglieder der Gruppe</label><input type="text" name="nur_gruppe" value="{{ LK.nur_gruppe }}" placeholder="leer = alle Lehrkräfte"></div>
 </div>
+<div class="karte"><h2>Datenschutz</h2>
+<p class="hinweis">Das Gateway speichert pro Anfrage Zeitpunkt, Key-Pseudonym, Modell, Tokens und Kosten, keine Inhalte.
+Mit einer Löschfrist werden diese Einzelbuchungen nachts gelöscht; vorher werden die Monatssummen für die Abrechnung archiviert.
+Die Frist mit dem Datenschutzbeauftragten abstimmen.</p>
+<div class="feld"><label>Einzelbuchungen löschen nach</label><span><input type="number" name="einzelbuchungen_monate" value="{{ S.datenschutz.einzelbuchungen_monate }}" min="0" max="120"> vollen Monaten (0 = nicht löschen)</span></div>
+</div>
 <p><button class="knopf">Speichern</button></p></form>
 
 {% elif schritt == 'rollen' %}

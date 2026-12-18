@@ -100,6 +100,7 @@ Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1`
 | `sudo ki-gateway kisync --probelauf` | Abgleich anzeigen, ohne etwas zu ändern (`--heute 2027-01-12` für ein anderes Datum) |
 | `sudo ki-gateway neuer-code` | Notfallzugang, wenn sich kein Admin mehr anmelden kann (danach unter „Rollen“ korrigieren) |
 | `sudo ki-gateway backup` / `restore DATEI` | Sicherung erstellen / zurückspielen |
+| `sudo ki-gateway aufraeumen` | Löschfrist sofort anwenden (läuft sonst jede Nacht) |
 | `sudo ki-gateway update PAKET [--aelter]` | Update ohne Browser (`--aelter`: auch zurückgehen) |
 
 ## 6. Aufbau und Sicherheit
@@ -122,7 +123,8 @@ Programmdateien: `/opt/ki-gateway/releases/<version>`, aktiv ist `/opt/ki-gatewa
 
 - Update-Pakete sind nicht signiert (nur Prüfsumme): nur Pakete von der Release-Seite hochladen (Admins können damit Code als root ausführen).
 - Logo: Die Adresse unter „Rollen“ lädt der Browser direkt; am besten ein Logo von der eigenen Schul-Webseite.
-- Löschfrist für Einzelbuchungen in `LiteLLM_SpendLogs` mit dem Datenschutzbeauftragten festlegen.
+- Löschfrist für Einzelbuchungen mit dem Datenschutzbeauftragten festlegen und unter „Budgets und Deckel → Datenschutz“ eintragen
+  (nachts werden ältere Einzelbuchungen gelöscht, die Monatssummen bleiben für die Abrechnung).
 - Netto oder brutto bei den DeutschlandGPT-Beträgen mit dem Support klären; eigene Preise einheitlich netto oder brutto eintragen.
 - Optional: Gateway per Firewall nur von der OPNsense erreichbar machen, wenn es hinter dem Reverse Proxy steht.
 

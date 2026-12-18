@@ -52,7 +52,10 @@ app.jinja_env.filters["euro_genau"] = lambda x: (f"{x:.2f}" if x >= 1 or x == 0 
 # Shell-Skript, kein HTML: kein Escaping; alle eingesetzten Werte sind vorher geprüft (Host, Pfad, Schlüssel)
 SKRIPTE = Environment(loader=FileSystemLoader(os.path.join(kigw.APPDIR, "templates")), autoescape=False,  # noqa: S701
                       keep_trailing_newline=True)
-FEHLVERSUCHE = {}
+FEHLVERSUCHE = {}            # Einrichtungscode: Adresse -> Zeitpunkte
+ANMELDEFEHLER = {}           # Anmeldung: "ip:<adresse>" / "user:<name>" -> Zeitpunkte
+ANMELDE_GRENZEN = {"ip": 20, "user": 5}
+ANMELDE_FENSTER = 900        # Sekunden
 
 
 @app.context_processor
@@ -170,6 +173,21 @@ def echte_ip():
     if kigw.lade_settings()["https"]["modus"] == "proxy" and len(kette) >= 2:
         return kette[-2]
     return kette[-1] if kette else (request.remote_addr or "-")
+
+
+def anmeldung_gebremst(ip, user):
+    jetzt = time.time()
+    for k in list(ANMELDEFEHLER):
+        ANMELDEFEHLER[k] = [t for t in ANMELDEFEHLER[k] if t > jetzt - ANMELDE_FENSTER]
+        if not ANMELDEFEHLER[k]:
+            del ANMELDEFEHLER[k]
+    return (len(ANMELDEFEHLER.get(f"ip:{ip}", [])) >= ANMELDE_GRENZEN["ip"]
+            or len(ANMELDEFEHLER.get(f"user:{user}", [])) >= ANMELDE_GRENZEN["user"])
+
+
+def anmeldung_fehlgeschlagen(ip, user):
+    for k in (f"ip:{ip}", f"user:{user}"):
+        ANMELDEFEHLER.setdefault(k, []).append(time.time())
 
 
 def nur_admin():
@@ -490,10 +508,15 @@ def post_budgets(f, _files):
           "rpm": int(zahl(f.get("lk_rpm"), "Anfragen pro Minute (Lehrkräfte)", 1, 1000)),
           "deckel_monat": zahl(f.get("lk_deckel"), "Monatsdeckel Lehrkräfte", 0, 100000), "nur_gruppe": gruppe}
 
+    monate = int(zahl(f.get("einzelbuchungen_monate", "0"), "Löschfrist", 0, 120))
+    if 0 < monate < 2:
+        raise kigw.Fehler("Löschfrist: mindestens 2 Monate (oder 0 = nicht löschen), damit die Abrechnung vollständig ist.")
+
     def setzen(s):
         s["azubis"].update(A)
         s["deckel"].update(D)
         s["lehrkraefte"].update(LK)
+        s["datenschutz"]["einzelbuchungen_monate"] = monate
     kigw.aendere_settings(setzen)
     erledigt("budgets")
     return {"meldung": "Budgets und Deckel gespeichert. kisync übernimmt sie sofort."}, True
@@ -692,6 +715,12 @@ def login():
         S = kigw.lade_settings()
         user = request.form.get("user", "").strip().lower().split("\\")[-1].split("@")[0]
         pw = request.form.get("pw", "")
+        ip = echte_ip()
+        if anmeldung_gebremst(ip, user):
+            # nicht weiter bei linuxmuster probieren: schützt Passwörter und verhindert Kontosperren
+            protokoll(f"Anmeldung gebremst ({user[:64]})")
+            flash("Zu viele Fehlversuche. Bitte 15 Minuten warten.")
+            return render_template("login.html")
         try:
             if not (kigw.NAME_RE.match(user) and pw):
                 raise kigw.Fehler("leer")
@@ -714,6 +743,8 @@ def login():
                       f"{'Abrechnung' if abrechnung else ''})")
             return redirect(url_for("start"))
         except (kigw.Fehler, IndexError) as e:
+            anmeldung_fehlgeschlagen(ip, user)
+            protokoll(f"Anmeldung fehlgeschlagen ({user[:64]})")
             time.sleep(1)
             if "Zertifikat" in str(e):
                 flash(str(e))
@@ -908,25 +939,7 @@ def monat_aus(text):
 
 
 def monatsabrechnung(monat):
-    folgemonat = (monat + dt.timedelta(days=32)).replace(day=1)
-    utc = lambda d: dt.datetime.combine(d, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
-    zeilen = kigw.sql(DIENST,
-        'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), count(*), count(distinct s.api_key), '
-        'coalesce(sum(s.prompt_tokens),0), coalesce(sum(s.completion_tokens),0), coalesce(sum(s.spend),0), '
-        'count(distinct (s."startTime" at time zone \'UTC\' at time zone \'Europe/Berlin\')::date) '
-        'from "LiteLLM_SpendLogs" s left join "LiteLLM_TeamTable" t on t.team_id = s.team_id '
-        'where s."startTime" >= %s and s."startTime" < %s group by 1, 2', (utc(monat), utc(folgemonat)))
-    st = lade_json(kigw.STATE)
-    nach_team = {v.get("team_id"): (n, v) for n, v in st.items() if v.get("team_id")}
-    projekte = []
-    for team_id, alias, anfragen, keys, ein, aus, kosten, tage in zeilen:
-        name, v = nach_team.get(team_id, (alias or "ohne Projekt (IT, Tests)", {}))
-        info = v.get("info", {})
-        projekte.append({"projekt": name, "lehrkraefte": ", ".join(info.get("lehrkraefte", [])),
-                         "klassen": ", ".join(info.get("klassen", [])), "azubis": int(keys), "tage": int(tage),
-                         "anfragen": int(anfragen), "tokens": int(ein) + int(aus), "kosten": float(kosten)})
-    projekte.sort(key=lambda p: -p["kosten"])
-    return projekte
+    return kigw.monatsabrechnung(DIENST, monat)
 
 
 @app.route("/abrechnung")
@@ -940,7 +953,8 @@ def abrechnung():
                            monatsname=f"{MONATE[monat.month]} {monat.year}",
                            vor=(monat - dt.timedelta(days=1)).replace(day=1),
                            nach=nach if nach <= dt.date.today() else None,
-                           summe=sum(p["kosten"] for p in projekte), anfragen=sum(p["anfragen"] for p in projekte))
+                           summe=sum(p["kosten"] for p in projekte), anfragen=sum(p["anfragen"] for p in projekte),
+                           archiviert=f"{monat:%Y-%m}" in kigw.lade_archiv())
 
 
 @app.route("/abrechnung.csv")

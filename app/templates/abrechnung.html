@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block inhalt %}
 <div class="karte"><h1>Abrechnung {{ monatsname }}</h1>
+{% if archiviert %}<p class="hinweis">Aus dem Archiv: Die Einzelbuchungen dieses Monats sind nach der Löschfrist gelöscht, die Summen bleiben.</p>{% endif %}
 <form class="zeile" method="get">
 <a href="{{ url_for('abrechnung', monat=vor.strftime('%Y-%m')) }}">← {{ vor.strftime('%m/%Y') }}</a>
 <input type="month" name="monat" value="{{ monat.strftime('%Y-%m') }}">

@@ -236,3 +236,66 @@ def test_server_skript_ist_gueltiges_bash(web, tmp_path):
     if shutil.which("shellcheck"):
         r = subprocess.run(["shellcheck", "-S", "warning", str(skript)], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout
+
+
+# ---------------------------------------------------------------- Bremse bei der Anmeldung
+@pytest.fixture
+def zaehler(web, monkeypatch):
+    monkeypatch.setattr(web, "ANMELDEFEHLER", {})
+    aufrufe = []
+    echt = kigw.ldap_verbindung
+
+    def bind(*a, **k):
+        aufrufe.append(a[1])
+        return echt(*a, **k)
+    monkeypatch.setattr(kigw, "ldap_verbindung", bind)
+    return aufrufe
+
+
+def test_bremse_pro_benutzer(client, zaehler):
+    for _ in range(5):
+        anmelden(client, "tlehrer", "falsch")
+    r = anmelden(client, "tlehrer", "richtig")
+    assert "Zu viele Fehlversuche" in r.text and rollen(client)["user"] is None
+    assert len(zaehler) == 5                      # linuxmuster wird nicht weiter gefragt (keine Kontosperre)
+    anmelden(client, "mueller")                   # andere Konten sind nicht betroffen
+    assert rollen(client)["user"] == "mueller"
+
+
+def test_bremse_pro_adresse(client, zaehler):
+    for i in range(20):
+        anmelden(client, f"rate{i}", "falsch")
+    assert "Zu viele Fehlversuche" in anmelden(client, "tlehrer").text
+
+
+def test_bremse_endet_nach_15_minuten(client, web, zaehler, monkeypatch):
+    for _ in range(5):
+        anmelden(client, "tlehrer", "falsch")
+    jetzt = web.time.time()
+    monkeypatch.setattr(web.time, "time", lambda: jetzt + 901)
+    anmelden(client, "tlehrer")
+    assert rollen(client)["user"] == "tlehrer"
+
+
+# ---------------------------------------------------------------- Löschfrist und Archiv
+BUDGETS = {"praefix": "p_ki_", "standard_tage": "1", "max_tage": "10", "tagesbudget": "0,50", "rpm": "10",
+           "max_tagesbudget": "4,00", "schritt": "0,50", "deckel_tag": "15", "deckel_woche": "75",
+           "lk_budget": "10", "lk_rpm": "20", "lk_deckel": "100"}
+
+
+@pytest.mark.parametrize("monate, ok", [("0", True), ("6", True), ("1", False), ("-1", False), ("x", False)])
+def test_loeschfrist_einstellen(client, monate, ok):
+    anmelden(client, "admin1")
+    client.post("/einstellungen/budgets", data={"csrf": csrf(client), **BUDGETS, "einzelbuchungen_monate": monate})
+    gespeichert = kigw.lade_settings()["datenschutz"]["einzelbuchungen_monate"]
+    assert (gespeichert == int(monate)) if ok else gespeichert == 0
+
+
+def test_abrechnung_zeigt_archiv(client):
+    import json
+    import os
+    os.makedirs(kigw.ARCHIVDIR, exist_ok=True)
+    json.dump({"2026-01": []}, open(kigw.ARCHIV, "w"))
+    anmelden(client, "admin1")
+    assert "Aus dem Archiv" in client.get("/abrechnung?monat=2026-01").text
+    assert "Aus dem Archiv" not in client.get("/abrechnung?monat=2026-02").text

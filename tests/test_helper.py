@@ -1,6 +1,7 @@
 """Root-Dienst: erzeugte LiteLLM-Konfiguration, Caddyfile und Keys der Anbieter in .env."""
 import json
 
+
 import pytest
 
 import helper
@@ -171,3 +172,53 @@ def test_geheimnisse_ohne_steuerzeichen(wert):
 
 def test_geheimnis_wird_getrimmt():
     assert helper.pruefe_geheimnis("  sk-abc  ") == "sk-abc"
+
+
+def test_caddy_verwaltung_nur_ueber_socket(caddy):
+    c = caddy(hostname="ki.schule.test", modus="intern")
+    assert "\tadmin unix//var/lib/caddy/admin.sock\n" in c
+
+
+# ---------------------------------------------------------------- Löschfrist
+@pytest.fixture
+def datenbank(umgebung, monkeypatch):
+    befehle = []
+
+    def psql(befehl):
+        befehle.append(befehl)
+        if befehl.startswith('select min('):
+            return "2026-05-03 10:00:00.123\n"
+        if befehl.startswith("select count(*)"):
+            return "42\n"
+        return ""
+    monkeypatch.setattr(helper, "psql", psql)
+    monkeypatch.setattr(helper.os, "chown", lambda *a: None)
+    monkeypatch.setattr(kigw, "monatsabrechnung", lambda dienst, monat: [{"projekt": f"p_ki_{monat:%m}", "kosten": 1.0}])
+    return befehle
+
+
+def test_loeschfrist_aus(datenbank):
+    import datetime as dt
+    assert helper.aufraeumen(dt.date(2026, 12, 18)) == "Keine Löschfrist eingestellt."
+    assert datenbank == []
+
+
+def test_loeschfrist_archiviert_und_loescht(datenbank):
+    import datetime as dt
+    einstellungen(lambda s: s["datenschutz"].update(einzelbuchungen_monate=3))
+    assert helper.aufraeumen(dt.date(2026, 12, 18)) == "42 Einzelbuchungen vor 01.09.2026 gelöscht."
+    archiv = json.load(open(kigw.ARCHIV))
+    assert sorted(archiv) == ["2026-05", "2026-06", "2026-07", "2026-08"]
+    assert archiv["2026-06"] == [{"projekt": "p_ki_06", "kosten": 1.0}]
+    (loeschen,) = [b for b in datenbank if b.startswith("delete")]
+    assert loeschen.startswith('delete from "LiteLLM_SpendLogs" where "startTime" < \'2026-08-31 2')   # UTC
+
+
+def test_loeschfrist_bestehendes_archiv_bleibt(datenbank):
+    import datetime as dt
+    import os
+    os.makedirs(kigw.ARCHIVDIR, exist_ok=True)
+    json.dump({"2026-05": [{"projekt": "alt", "kosten": 9.0}]}, open(kigw.ARCHIV, "w"))
+    einstellungen(lambda s: s["datenschutz"].update(einzelbuchungen_monate=6))
+    helper.aufraeumen(dt.date(2026, 12, 18))
+    assert json.load(open(kigw.ARCHIV)) == {"2026-05": [{"projekt": "alt", "kosten": 9.0}]}

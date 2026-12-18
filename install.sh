@@ -72,7 +72,7 @@ install -d -m 2750 -o kisync -g kigw $BASIS/state
 chgrp -R kigw $BASIS/state; chmod g+r $BASIS/state/*.json 2>/dev/null || true
 install -d -m 0700 -o kiweb -g kiweb $BASIS/auftraege
 for d in jobs neu uploads; do install -d -m 0700 -o kiweb -g kiweb $BASIS/auftraege/$d; done
-install -d -m 0750 -o root -g kigw $BASIS/results
+install -d -m 0750 -o root -g kigw $BASIS/results $BASIS/archiv
 install -d -m 0750 -o root -g kiweb $BASIS/backups
 install -d -m 0755 -o root -g root $BASIS/public
 install -d -m 2750 -o kisync -g kisyncpull /srv/kisync/keys
@@ -138,7 +138,7 @@ install -m 0644 "$ZIEL/litellm/docker-compose.yml" $OPT/litellm/docker-compose.y
 systemctl daemon-reload
 systemctl enable --now docker.service ssh.service >/dev/null 2>&1 || systemctl enable --now docker.service
 systemctl enable caddy.service >/dev/null 2>&1
-systemctl enable --now kisync.timer kisync.path ki-gateway-jobs.path >/dev/null 2>&1
+systemctl enable --now kisync.timer kisync.path ki-gateway-jobs.path ki-gateway-aufraeumen.timer >/dev/null 2>&1
 systemctl enable ki-gateway-web.service >/dev/null 2>&1
 systemctl restart ki-gateway-web.service
 

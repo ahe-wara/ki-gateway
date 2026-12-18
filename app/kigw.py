@@ -33,6 +33,8 @@ JOBS_NEU = f"{AUFTRAEGE}/neu"            # hier entstehen Aufträge, bevor sie n
 UPLOADS = f"{AUFTRAEGE}/uploads"         # hochgeladene Update-Pakete
 RESULTS = f"{BASIS}/results"             # Antworten des Root-Dienstes
 BACKUPS = f"{BASIS}/backups"
+ARCHIVDIR = f"{BASIS}/archiv"            # Monatssummen der Abrechnung (root, für kigw lesbar)
+ARCHIV = f"{ARCHIVDIR}/abrechnung.json"
 PUBLIC = f"{BASIS}/public"               # CA-Zertifikat zum Herunterladen
 SETUPCODE = f"{WEBDIR}/setup-code.sha256"
 SECRETS = "/etc/ki-gateway/secrets"      # je Dienst ein Ordner, Dateien 600
@@ -57,6 +59,7 @@ STANDARD = {
     "azubis": {"praefix": "p_ki_", "standard_tage": 1, "max_tage": 10, "tagesbudget": 0.50, "rpm": 10,
                "max_tagesbudget": 4.00, "schritt": 0.50},
     "deckel": {"tag": 15.00, "woche": 75.00},
+    "datenschutz": {"einzelbuchungen_monate": 0},     # 0 = nicht löschen
     "lehrkraefte": {"aktiv": True, "monatsbudget": 10.00, "rpm": 20, "deckel_monat": 100.00, "nur_gruppe": ""},
     "rollen": {"admin_gruppe": "", "admin_benutzer": [], "abrechnung_gruppe": "", "abrechnung_benutzer": []},
     "verteilung": {"adresse": "",
@@ -354,3 +357,49 @@ def warte_auf(jid, sekunden):
             return e
         time.sleep(0.5)
     return {"id": jid, "status": "laeuft", "meldung": "Der Auftrag läuft noch."}
+
+
+# ---------------------------------------------------------------- Abrechnung und Löschfrist
+def loeschgrenze(monate, heute=None):
+    """Erster Tag des ältesten Monats, dessen Einzelbuchungen bleiben: laufender Monat und `monate` volle Monate davor."""
+    heute = heute or dt.date.today()
+    n = heute.year * 12 + heute.month - 1 - int(monate)
+    return dt.date(n // 12, n % 12 + 1, 1)
+
+
+def lade_archiv():
+    try:
+        with open(ARCHIV) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def monatsabrechnung(dienst, monat):
+    """Kosten eines Monats nach Projekt. Monate, deren Einzelbuchungen gelöscht sind, kommen aus dem Archiv."""
+    archiv = lade_archiv()
+    if f"{monat:%Y-%m}" in archiv:
+        return archiv[f"{monat:%Y-%m}"]
+    folgemonat = (monat + dt.timedelta(days=32)).replace(day=1)
+    utc = lambda d: dt.datetime.combine(d, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
+    zeilen = sql(dienst,
+                 'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), count(*), count(distinct s.api_key), '
+                 'coalesce(sum(s.prompt_tokens),0), coalesce(sum(s.completion_tokens),0), coalesce(sum(s.spend),0), '
+                 'count(distinct (s."startTime" at time zone \'UTC\' at time zone \'Europe/Berlin\')::date) '
+                 'from "LiteLLM_SpendLogs" s left join "LiteLLM_TeamTable" t on t.team_id = s.team_id '
+                 'where s."startTime" >= %s and s."startTime" < %s group by 1, 2', (utc(monat), utc(folgemonat)))
+    try:
+        with open(STATE) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    nach_team = {v.get("team_id"): (n, v) for n, v in st.items() if v.get("team_id")}
+    projekte = []
+    for team_id, alias, anfragen, keys, ein, aus, kosten, tage in zeilen:
+        name, v = nach_team.get(team_id, (alias or "ohne Projekt (IT, Tests)", {}))
+        info = v.get("info", {})
+        projekte.append({"projekt": name, "lehrkraefte": ", ".join(info.get("lehrkraefte", [])),
+                         "klassen": ", ".join(info.get("klassen", [])), "azubis": int(keys), "tage": int(tage),
+                         "anfragen": int(anfragen), "tokens": int(ein) + int(aus), "kosten": float(kosten)})
+    projekte.sort(key=lambda p: -p["kosten"])
+    return projekte

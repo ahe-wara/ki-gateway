@@ -173,6 +173,7 @@ def umgebung(tmp_path, monkeypatch):
         "WEBDIR": basis / "web", "STATEDIR": basis / "state", "AUFTRAEGE": basis / "auftraege",
         "JOBS": basis / "auftraege/jobs", "JOBS_NEU": basis / "auftraege/neu", "UPLOADS": basis / "auftraege/uploads",
         "RESULTS": basis / "results", "BACKUPS": basis / "backups", "PUBLIC": basis / "public",
+        "ARCHIVDIR": basis / "archiv",
         "SECRETS": tmp_path / "secrets", "KEYDIR": tmp_path / "keys", "TERMINEDIR": tmp_path / "termine",
     }
     for name, pfad in werte.items():
@@ -181,7 +182,7 @@ def umgebung(tmp_path, monkeypatch):
     w, st = werte["WEBDIR"], werte["STATEDIR"]
     for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "SETUPCODE": w / "setup-code.sha256",
                        "STATE": st / "state.json", "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
-                       "SALTFILE": st / "salt"}.items():
+                       "SALTFILE": st / "salt", "ARCHIV": basis / "archiv/abrechnung.json"}.items():
         monkeypatch.setattr(kigw, name, str(pfad))
     kigw.json_schreiben(kigw.SETTINGS, grundeinstellungen())
     monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))

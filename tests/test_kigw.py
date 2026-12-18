@@ -105,3 +105,22 @@ def test_einstellungen_werden_nicht_fuer_alle_lesbar_gespeichert(umgebung):
     einstellungen(lambda s: s["azubis"].update(rpm=7))
     assert oct(os.stat(kigw.SETTINGS).st_mode & 0o777) == "0o640"
     assert kigw.lade_settings()["azubis"]["rpm"] == 7
+
+
+@pytest.mark.parametrize("heute, monate, grenze", [
+    ("2026-12-18", 3, "2026-09-01"), ("2026-12-01", 12, "2025-12-01"), ("2027-01-05", 2, "2026-11-01"),
+    ("2027-03-31", 14, "2026-01-01"),
+])
+def test_loeschgrenze(heute, monate, grenze):
+    import datetime as dt
+    assert kigw.loeschgrenze(monate, dt.date.fromisoformat(heute)) == dt.date.fromisoformat(grenze)
+
+
+def test_archivierter_monat_kommt_nicht_aus_der_datenbank(umgebung, monkeypatch):
+    import datetime as dt
+    zeile = {"projekt": "p_ki_alt", "kosten": 1.5, "anfragen": 3}
+    import os
+    os.makedirs(kigw.ARCHIVDIR, exist_ok=True)
+    json.dump({"2026-01": [zeile]}, open(kigw.ARCHIV, "w"))
+    monkeypatch.setattr(kigw, "sql", lambda *a: pytest.fail("Datenbank abgefragt"))
+    assert kigw.monatsabrechnung("kiweb", dt.date(2026, 1, 1)) == [zeile]

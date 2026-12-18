@@ -2,6 +2,14 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 0.9.3
+
+- Anmeldung gebremst: nach 5 Fehlversuchen pro Konto oder 20 pro Adresse 15 Minuten Pause; linuxmuster wird dann nicht
+  mehr gefragt (schützt Passwörter und verhindert Kontosperren)
+- Löschfrist für Einzelbuchungen (Einstellungen → Budgets und Deckel → Datenschutz): nachts werden ältere Buchungen gelöscht,
+  die Monatssummen der Abrechnung bleiben im Archiv
+- Die Verwaltung von Caddy ist nur noch für root erreichbar (Socket statt TCP-Port 2019)
+
 ## 0.9.2
 
 - Release-Pipeline: Pakete und Prüfsummen baut nur noch GitHub (Tag `vX.Y.Z`), mit Herkunftsnachweis bei öffentlichem Repo

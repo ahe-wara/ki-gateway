@@ -1,0 +1,10 @@
+[Unit]
+Description=KI-Gateway Löschfrist jede Nacht prüfen
+
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

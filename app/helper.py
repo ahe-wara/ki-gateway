@@ -8,6 +8,7 @@ Aufträge sind nicht vertrauenswürdig: jede Angabe wird hier geprüft.
 Von Hand (als root, siehe Befehl ki-gateway):
   helper.py apply | backup | restore DATEI | update DATEI [--litellm] | neuer-code | status
 """
+import datetime as dt
 import glob
 import grp
 import hashlib
@@ -33,6 +34,7 @@ ENV = f"{LITELLM_DIR}/.env"
 TLS_DIR = "/etc/ki-gateway/tls"
 CADDYFILE = "/etc/caddy/Caddyfile"
 CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+CADDY_ADMIN = "unix//var/lib/caddy/admin.sock"     # Verwaltung von Caddy nur für caddy und root, nicht über TCP
 COMPOSE = ["docker", "compose", "--project-directory", LITELLM_DIR, "-p", "kigw"]
 DIENSTE = ("kisync", "kiweb")
 MAX_SICHERUNGEN = 10
@@ -194,7 +196,8 @@ def caddyfile(S):
         modus = "intern"
     if ist_ip or not host:
         modus = "intern"                      # für IP-Adressen gibt es nur das eigene Zertifikat
-    glob_opt = ["\tskip_install_trust", f"\tdefault_sni {host or (ips[0] if ips else 'localhost')}"]
+    glob_opt = [f"\tadmin {CADDY_ADMIN}", "\tskip_install_trust",
+                f"\tdefault_sni {host or (ips[0] if ips else 'localhost')}"]
     email = H.get("email", "").strip()
     if modus == "letsencrypt" and re.fullmatch(r"[^@\s\"{}]+@[^@\s\"{}]+", email):
         glob_opt.append(f"\temail {email}")
@@ -261,7 +264,9 @@ def apply(neustart_litellm=False, warten=60):
         run(COMPOSE + ["up", "-d"], timeout=600)
     if schreibe_wenn_anders(CADDYFILE, caddyfile(S)):
         run(["caddy", "validate", "--adapter", "caddyfile", "--config", CADDYFILE])
-        run(["systemctl", "reload-or-restart", "caddy"])
+        # reload spricht die Verwaltung von Caddy an; wechselt deren Adresse (Update), hilft nur ein Neustart
+        if subprocess.run(["systemctl", "reload", "caddy"], capture_output=True).returncode != 0:
+            run(["systemctl", "restart", "caddy"])
         log("HTTPS-Konfiguration (Caddy) neu geladen")
     if litellm_bereit(warten):
         db_rolle()
@@ -322,7 +327,7 @@ def backup(anlass="von Hand"):
         with tarfile.open(ziel, "w:gz") as t:
             for datei in ("litellm.sql", "info.json"):
                 t.add(os.path.join(tmp, datei), datei)
-            for pfad in (kigw.SETTINGS, kigw.WEBDATA, kigw.STATEDIR, kigw.SECRETS, TLS_DIR, ENV,
+            for pfad in (kigw.SETTINGS, kigw.WEBDATA, kigw.STATEDIR, kigw.ARCHIVDIR, kigw.SECRETS, TLS_DIR, ENV,
                          f"{LITELLM_DIR}/config.yaml", "/var/lib/kisyncpull/.ssh/authorized_keys"):
                 if os.path.exists(pfad):
                     t.add(pfad, "dateien" + pfad)
@@ -396,6 +401,39 @@ def update(paket, litellm=False, aelter=False):
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def psql(befehl):
+    return run(COMPOSE + ["exec", "-T", "db", "psql", "-U", "litellm", "-d", "litellm", "-tAq", "-c", befehl], timeout=1800)
+
+
+def aufraeumen(heute=None):
+    """Löschfrist: Einzelbuchungen älter als die eingestellten Monate löschen, vorher Monatssummen archivieren."""
+    monate = int(kigw.lade_settings()["datenschutz"]["einzelbuchungen_monate"] or 0)
+    if monate <= 0:
+        return "Keine Löschfrist eingestellt."
+    grenze = kigw.loeschgrenze(monate, heute)
+    grenze_utc = dt.datetime.combine(grenze, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
+    aeltester = psql('select min("startTime") from "LiteLLM_SpendLogs"').strip()
+    if not aeltester or dt.datetime.fromisoformat(aeltester[:19]) >= grenze_utc:
+        return f"Nichts zu löschen (Einzelbuchungen ab {grenze:%m.%Y} bleiben)."
+    archiv = kigw.lade_archiv()
+    monat = dt.date.fromisoformat(aeltester[:7] + "-01")
+    while monat < grenze:
+        if f"{monat:%Y-%m}" not in archiv:
+            archiv[f"{monat:%Y-%m}"] = kigw.monatsabrechnung("kiweb", monat)
+        monat = (monat + dt.timedelta(days=32)).replace(day=1)
+    os.makedirs(kigw.ARCHIVDIR, mode=0o750, exist_ok=True)
+    schreibe_wenn_anders(kigw.ARCHIV, json.dumps(archiv, indent=1, sort_keys=True, ensure_ascii=False), 0o640,
+                         "root", "kigw")
+    zeit = grenze_utc.isoformat(sep=" ")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", zeit):      # berechnet, nie aus Eingaben
+        raise kigw.Fehler(f"Unerwartete Zeitangabe {zeit!r}")
+    bedingung = f'"startTime" < \'{zeit}\''
+    n = int(psql(f'select count(*) from "LiteLLM_SpendLogs" where {bedingung}').strip() or 0)  # noqa: S608
+    psql(f'delete from "LiteLLM_SpendLogs" where {bedingung}')  # noqa: S608
+    log(f"Löschfrist {monate} Monate: {n} Einzelbuchungen vor {grenze:%d.%m.%Y} gelöscht, Monatssummen archiviert")
+    return f"{n} Einzelbuchungen vor {grenze:%d.%m.%Y} gelöscht."
+
+
 def restore(datei):
     """Sicherung zurückspielen (von Hand: ki-gateway restore DATEI)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -410,7 +448,7 @@ def restore(datei):
                 if os.path.lexists(pfad):
                     os.unlink(pfad)
                 shutil.copy2(q, pfad)
-        for ordner in (kigw.STATEDIR, kigw.SECRETS, TLS_DIR):
+        for ordner in (kigw.STATEDIR, kigw.ARCHIVDIR, kigw.SECRETS, TLS_DIR):
             q = tmp + "/dateien" + ordner
             if os.path.isdir(q):
                 shutil.copytree(q, ordner, dirs_exist_ok=True)
@@ -542,6 +580,8 @@ def main():
             print(restore(args[1]))
         elif args[0] == "update" and len(args) >= 2:
             print(update(args[1], "--litellm" in args, "--aelter" in args))
+        elif args[0] == "aufraeumen":
+            print(aufraeumen())
         elif args[0] == "neuer-code":
             print(neuer_code())
         elif args[0] == "status":

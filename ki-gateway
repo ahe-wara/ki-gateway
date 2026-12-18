@@ -3,14 +3,14 @@
 APP=/opt/ki-gateway/current/app
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo aufrufen."; exit 1; }
 case "${1:-}" in
-  status|apply|backup|restore|update|neuer-code)
+  status|apply|backup|restore|update|neuer-code|aufraeumen)
     exec python3 "$APP/helper.py" "$@" ;;
   kisync)
     shift
     install -d -m 0755 -o kisync -g kisync /run/kisync
     exec runuser -u kisync -- env RUNTIME_DIRECTORY=/run/kisync python3 "$APP/kisync.py" "$@" ;;
   log)
-    exec journalctl -u kisync -u ki-gateway-web -u ki-gateway-jobs -u caddy -n "${2:-100}" --no-pager ;;
+    exec journalctl -u kisync -u ki-gateway-web -u ki-gateway-jobs -u ki-gateway-aufraeumen -u caddy -n "${2:-100}" --no-pager ;;
   *)
     cat <<'HILFE'
 ki-gateway status                 Version und Dienste anzeigen
@@ -18,6 +18,7 @@ ki-gateway log [N]                letzte Meldungen von kisync, Web, Aufträgen, 
 ki-gateway kisync [--probelauf] [--heute JJJJ-MM-TT]   Abgleich sofort ausführen
 ki-gateway neuer-code             Einrichtungscode / Notfallzugang erzeugen
 ki-gateway backup                 Sicherung nach /var/lib/ki-gateway/backups
+ki-gateway aufraeumen             Löschfrist sofort anwenden (sonst jede Nacht)
 ki-gateway restore DATEI          Sicherung zurückspielen
 ki-gateway update PAKET [--aelter]    Update ohne Browser einspielen (--aelter: auch zurückgehen)
 HILFE
