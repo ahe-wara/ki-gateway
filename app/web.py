@@ -630,6 +630,39 @@ def litellm_version():
         return "nicht erreichbar"
 
 
+REPO = os.environ.get("KIGW_REPO", "ahe-wara/ki-gateway")
+_NEUESTE = {}                                     # {"zeit": ..., "wert": ...}: GitHub höchstens alle 6 Stunden fragen
+
+
+def neueste_version():
+    """Neuere Version auf der Release-Seite? {"version", "sicherheit", "url"} oder None.
+    Vorabversionen nur, wenn selbst eine Vorabversion läuft. „Sicherheitsupdate“ in den Release-Notizen markiert
+    Sicherheitsupdates. Fehler (kein Internet, privates Repository) zeigen einfach nichts an."""
+    if _NEUESTE and time.time() - _NEUESTE["zeit"] < (6 * 3600 if _NEUESTE["ok"] else 3600):
+        return _NEUESTE["wert"]
+    eigene = kigw.version()
+    wert, ok = None, False
+    try:
+        r = requests.get(f"https://api.github.com/repos/{REPO}/releases?per_page=20", timeout=4,
+                         headers={"Accept": "application/vnd.github+json"})
+        r.raise_for_status()
+        kandidaten = [x for x in r.json() if not x.get("draft") and (not x.get("prerelease") or "-" in eigene)
+                      and re.fullmatch(r"v?[0-9][0-9A-Za-z.+-]{0,30}", x.get("tag_name", ""))]
+        ok = True
+        if kandidaten:
+            neu = max(kandidaten, key=lambda x: kigw.versionsschluessel(x["tag_name"].lstrip("v")))
+            v = neu["tag_name"].lstrip("v")
+            if kigw.versionsschluessel(v) > kigw.versionsschluessel(eigene):
+                spaeter = [x for x in kandidaten if kigw.versionsschluessel(x["tag_name"].lstrip("v"))
+                           > kigw.versionsschluessel(eigene)]
+                wert = {"version": v, "url": f"https://github.com/{REPO}/releases/tag/{neu['tag_name']}",
+                        "sicherheit": any("sicherheitsupdate" in (x.get("body") or "").lower() for x in spaeter)}
+    except Exception as e:                        # nur ein Hinweis: nie die Seite stören
+        app.logger.info("Abfrage der Release-Seite: %s", e)
+    _NEUESTE.update(zeit=time.time(), ok=ok, wert=wert)
+    return wert
+
+
 @app.route("/system")
 def system():
     nur_admin()
@@ -642,7 +675,7 @@ def system():
             sicherungen.append({"name": n, "kb": os.path.getsize(p) // 1024,
                                 "zeit": dt.datetime.fromtimestamp(os.path.getmtime(p))})
     return render_template("system.html", dienste=status.get("dienste", {}), stand=status.get("zeit"),
-                           lite=litellm_version(), sicherungen=sicherungen, lauf=lauf,
+                           lite=litellm_version(), sicherungen=sicherungen, lauf=lauf, neu=neueste_version(),
                            auftrag_id=session.get("letzter_auftrag"))
 
 

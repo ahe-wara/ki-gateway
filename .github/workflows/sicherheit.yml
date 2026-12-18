@@ -1,0 +1,60 @@
+name: Sicherheit
+
+# Jeden Montag (und nach Änderungen an den Images): bekannte Sicherheitslücken in PostgreSQL, LiteLLM, Caddy
+# und im eigenen Image des neuesten Releases. Funde stehen in einem Issue mit Label „sicherheit“ (Mail an Beobachter).
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [docker-compose.yml, Dockerfile]
+
+permissions:
+  contents: read
+  packages: read         # eigenes Image von ghcr.io holen
+  issues: write          # Funde melden
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Image des neuesten Releases holen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName')
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull -q "$IMAGE"
+          docker logout ghcr.io
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Scannen
+        id: scan
+        run: |
+          set +e
+          bash .github/sicherheitsscan.sh "$IMAGE"
+          rc=$?
+          set -e
+          case $rc in
+            0) echo "funde=nein" >> "$GITHUB_OUTPUT" ;;
+            3) echo "funde=ja" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Scan fehlgeschlagen ($rc)"; exit 1 ;;
+          esac
+          cat bericht.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Issue anlegen, ergänzen oder schließen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FUNDE: ${{ steps.scan.outputs.funde }}
+        run: |
+          gh label create sicherheit --color B60205 --description "Sicherheitslücken in Images" --force >/dev/null
+          OFFEN=$(gh issue list --label sicherheit --state open --json number --jq '.[0].number // empty')
+          if [ "$FUNDE" = ja ]; then
+            if [ -n "$OFFEN" ]; then gh issue comment "$OFFEN" --body-file bericht.md
+            else gh issue create --title "Sicherheitslücken in Images (Wochenscan)" --label sicherheit --body-file bericht.md; fi
+          elif [ -n "$OFFEN" ]; then
+            gh issue close "$OFFEN" --comment "Wochenscan ohne Funde (hoch/kritisch) - erledigt."
+          fi

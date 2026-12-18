@@ -97,6 +97,16 @@ bei jedem Push). Die Tests bilden linuxmuster und LiteLLM nach. Die Skripte in `
 Herkunft prüfen (sobald das Repo öffentlich ist): `gh attestation verify ki-gateway-X.Y.Z.tar.gz --repo ahe-wara/ki-gateway`
 bzw. `gh attestation verify oci://ghcr.io/ahe-wara/ki-gateway:X.Y.Z --repo ahe-wara/ki-gateway`.
 
+**Woher man von Updates erfährt:** Die Seite **System** zeigt neue Versionen an; schließt eine Version Sicherheitslücken,
+steht dort „Sicherheitsupdate“ (rot). Wer das Repository auf GitHub beobachtet („Watch → Custom → Releases“), bekommt eine Mail.
+
+Wartung (Entwicklung): Dependabot meldet jede Woche neue Versionen von PostgreSQL, LiteLLM, Caddy und dem Debian-Basis-Image
+als Pull Request, die Prüfung läuft darauf automatisch. Der Workflow „Sicherheit“ scannt jeden Montag alle Images
+(Trivy, hoch/kritisch) und legt bei Funden ein Issue mit Label `sicherheit` an (schließt es, wenn nichts mehr gefunden wird).
+Zusätzlich lohnt „Watch → Custom → Security advisories“ auf github.com/BerriAI/litellm.
+Behebt ein Release Sicherheitslücken, gehört das Wort **Sicherheitsupdate** in seinen CHANGELOG-Abschnitt: daran erkennen
+die Gateways den Hinweis.
+
 Neue Version (Entwicklung): `VERSION` erhöhen, Abschnitt in `CHANGELOG.md` schreiben, Tag `vX.Y.Z` pushen.
 Die Pipeline prüft, baut das Image (ghcr.io, Digest in den Release-Notizen), das Paket mit `.sha256` und legt das Release an.
 Lokal: `docker build --build-arg VERSION=$(cat VERSION) -t ghcr.io/ahe-wara/ki-gateway:$(cat VERSION) .` und `bash make-release.sh ZIEL`.

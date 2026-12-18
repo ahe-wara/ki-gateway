@@ -359,11 +359,41 @@ def test_system_zeigt_container_und_litellm_version(client, web, monkeypatch):
         def json(self):
             return {"info": {"version": "1.114.1"}}
     monkeypatch.setattr(web.requests, "get", lambda url, **k: Antwort() if url.endswith("/openapi.json") else None)
+    web._NEUESTE.clear()
     anmelden(client, "admin1")
     text = client.get("/system").text
     assert "bereit, Version 1.114.1" in text
     assert "running (Up 5 minutes)" in text and 'class="status aus">exited' in text
     assert "18.12.2026 19:59:00" in text
+
+
+@pytest.mark.parametrize("eigene, releases, erwartet", [
+    ("1.0.0", [("v1.0.1", False, ""), ("v1.1.0-rc1", True, "")], ("1.0.1", False)),           # keine Vorabversion
+    ("1.0.0-rc1", [("v1.0.0-rc2", True, "**Sicherheitsupdate**: LiteLLM")], ("1.0.0-rc2", True)),
+    ("1.0.0", [("v1.0.2", False, ""), ("v1.0.1", False, "Sicherheitsupdate")], ("1.0.2", True)),  # dazwischen
+    ("1.0.2", [("v1.0.2", False, ""), ("v1.0.1", False, "")], None),
+    ("1.0.0", "fehler", None)])
+def test_hinweis_auf_neue_version(client, web, monkeypatch, eigene, releases, erwartet):
+    class Antwort:
+        def raise_for_status(self):
+            if releases == "fehler":
+                raise web.requests.HTTPError("404")
+
+        def json(self):
+            if url_gefragt[-1].endswith("/openapi.json"):
+                return {"info": {"version": "1.114.1"}}
+            return [{"tag_name": t, "prerelease": p, "draft": False, "body": b} for t, p, b in releases]
+    url_gefragt = []
+    monkeypatch.setattr(web.requests, "get", lambda url, **k: url_gefragt.append(url) or Antwort())
+    monkeypatch.setattr(kigw, "version", lambda *a: eigene)
+    web._NEUESTE.clear()
+    assert (lambda w: w and (w["version"], w["sicherheit"]))(web.neueste_version()) == (erwartet or None)
+    anmelden(client, "admin1")
+    text = client.get("/system").text
+    if erwartet:
+        assert f"{'Sicherheitsupdate' if erwartet[1] else 'Neue Version'} {erwartet[0]} verfügbar" in text
+    else:
+        assert "verfügbar</h2>" not in text
 
 
 @pytest.mark.parametrize("version, ok", [("1.0.1", True), ("v1.2.0-rc1", True), ("1.0;rm -rf", False), ("latest", False)])

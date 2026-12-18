@@ -2,6 +2,13 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc2
+
+- Seite „System“ zeigt, wenn auf der Release-Seite eine neuere Version liegt, und hebt Sicherheitsupdates hervor
+  (Abfrage bei GitHub höchstens alle 6 Stunden; geht erst, wenn das Repository öffentlich ist).
+- Wöchentlicher Sicherheitsscan (Trivy) von PostgreSQL, LiteLLM, Caddy und dem eigenen Image; Funde landen in
+  einem Issue mit Label „sicherheit“.
+
 ## 1.0.0-rc1
 
 Umbau auf Container (Schritt zu 1.0). Funktionen wie in 0.9.4.
