@@ -1,0 +1,107 @@
+"""Gemeinsames Modul: Prüfung von Eingaben, Versionen, Einstellungen und Umstellung alter Versionen."""
+import json
+
+import pytest
+
+import kigw
+from conftest import einstellungen
+
+
+@pytest.mark.parametrize("klein, gross", [
+    ("0.9.0", "0.9.1"), ("0.9.9", "0.10.0"), ("0.10.0", "1.0.0"), ("1.0.0-rc1", "1.0.0"),
+    ("1.0.0-rc1", "1.0.0-rc2"), ("1.0.0", "1.0.1"), ("1.9", "1.10.0"),
+])
+def test_versionen_werden_richtig_verglichen(klein, gross):
+    assert kigw.versionsschluessel(klein) < kigw.versionsschluessel(gross)
+
+
+def test_gleiche_version_ist_gleich():
+    assert kigw.versionsschluessel("1.0") == kigw.versionsschluessel("1.0.0")
+
+
+@pytest.mark.parametrize("host, ok", [
+    ("ki.schule.de", True), ("gateway", True), ("10.0.0.6", True), ("xn--mnchen-3ya.de", True),
+    ("ki schule.de", False), ("ki.schule.de {", False), ("ki.schule.de\nimport x", False), ("-ki.de", False),
+    ("", False), ("a" * 300, False),
+])
+def test_hostnamen(host, ok):
+    assert bool(kigw.gueltiger_host(host)) == ok
+
+
+@pytest.mark.parametrize("url, ok", [
+    ("https://api.deutschlandgpt.de/v2", True), ("https://api.mistral.ai/v1", True),
+    ("http://10.0.0.254:11434/v1", True), ("http://ki-server:8000/v1", True), ("http://ollama.lan/v1", True),
+    ("http://api.anbieter.de/v1", False),          # öffentlicher Anbieter nur mit HTTPS
+    ("https://api.x.de/v1?x=1", False), ("https://api.x.de/v1\nfoo", False), ("ftp://x.de", False), ("", False),
+])
+def test_api_adressen(url, ok):
+    assert kigw.gueltige_base(url) == ok
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("p_ki_hausmesse-3", True), ("tlehrer", True), ("../etc", False), ("a b", False), ("x;rm", False),
+    ("*", False), ("a)(cn=*", False), ("", False),
+])
+def test_namen_fuer_ordner_und_ldap(name, ok):
+    assert bool(kigw.NAME_RE.match(name)) == ok
+
+
+@pytest.mark.parametrize("modell, ok", [
+    ("qwen3.8-27b", True), ("gemma4:12b", True), ("hf.co/unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL", True),
+    ("claude-sonnet-5@20260101", True), ("modell\nx", False), ('a"b', False), ("a b", False), ("-x", False),
+])
+def test_modellnamen(modell, ok):
+    assert bool(kigw.MODELL_RE.match(modell)) == ok
+
+
+def test_domain_aus_basedn():
+    assert kigw.domain("DC=linuxmuster,DC=lan") == "linuxmuster.lan"
+    assert kigw.domain("OU=x, dc=schule,DC=de") == "schule.de"
+
+
+def test_umstellung_von_version_1_0(umgebung):
+    alt = {"einrichtung_fertig": True, "erledigt": ["linuxmuster", "deutschlandgpt", "rollen"],
+           "dgpt": {"api_base": "https://api.deutschlandgpt.de/v2", "key_gesetzt": True,
+                    "verfuegbar": ["a", "b", "c"], "modelle_azubis": ["a"], "modelle_lehrkraefte": ["a", "b"],
+                    "standardmodell": "a"}}
+    json.dump(alt, open(kigw.SETTINGS, "w"))
+    S = kigw.lade_settings()
+    assert "dgpt" not in S
+    (a,) = S["anbieter"]
+    assert a["id"] == "dgpt" and a["kosten_vom_anbieter"] and a["avv"] and a["verfuegbar"] == ["a", "b", "c"]
+    assert {(m["modell"], m["azubis"], m["lehrkraefte"]) for m in S["modelle"]} == {("a", True, True),
+                                                                                   ("b", False, True)}
+    assert S["standardmodell"] == "dgpt/a"
+    assert "modelle" in S["erledigt"] and "deutschlandgpt" not in S["erledigt"]
+    # beim nächsten Speichern steht die neue Form in der Datei
+    einstellungen(lambda s: None)
+    d = json.load(open(kigw.SETTINGS))
+    assert "dgpt" not in d and d["anbieter"][0]["id"] == "dgpt"
+
+
+def test_umstellung_ohne_key_legt_keinen_anbieter_an(umgebung):
+    json.dump({"dgpt": {"key_gesetzt": False, "api_base": "https://x.de/v2"}}, open(kigw.SETTINGS, "w"))
+    assert kigw.lade_settings()["anbieter"] == []
+
+
+def test_fehlende_einstellungen_kommen_aus_den_voreinstellungen(umgebung):
+    json.dump({"azubis": {"tagesbudget": 2.0}}, open(kigw.SETTINGS, "w"))
+    S = kigw.lade_settings()
+    assert S["azubis"]["tagesbudget"] == 2.0
+    assert S["azubis"]["rpm"] == kigw.STANDARD["azubis"]["rpm"]
+    assert S["https"]["modus"] == "intern"
+
+
+def test_modellnamen_fuer_keys(umgebung):
+    S = kigw.lade_settings()
+    assert kigw.modellnamen(S, "azubis") == ["schul-modell", "qwen-test"]
+    assert kigw.modellnamen(S, "lehrkraefte") == ["schul-modell", "qwen-test", "gross"]
+    S["standardmodell"] = ""
+    assert kigw.modellnamen(S, "azubis") == ["qwen-test"]
+
+
+def test_einstellungen_werden_nicht_fuer_alle_lesbar_gespeichert(umgebung):
+    import os
+    einstellungen(lambda s: s["azubis"].update(rpm=7))
+    assert oct(os.stat(kigw.SETTINGS).st_mode & 0o777) == "0o640"
+    assert kigw.lade_settings()["azubis"]["rpm"] == 7

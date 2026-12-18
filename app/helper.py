@@ -117,11 +117,16 @@ def litellm_params(S, a, m):
     return p
 
 
+def nutzbar(a):
+    """Anbieter mit sicherer Adresse (https, http nur im Schulnetz); Anthropic hat eine feste Adresse."""
+    return bool(a) and (a["art"] == "anthropic" or kigw.gueltige_base(a["api_base"]))
+
+
 def litellm_config(S):
     liste, namen = [], set()
     for x in S["modelle"]:
         a = kigw.anbieter(S, x["anbieter"])
-        if not a or not kigw.MODELL_RE.match(x["modell"]) or not kigw.gueltige_base(a["api_base"]) and a["art"] != "anthropic":
+        if not nutzbar(a) or not kigw.MODELL_RE.match(x["modell"]):
             continue
         if x["modell"] in namen or not (x.get("azubis") or x.get("lehrkraefte")):
             continue
@@ -131,7 +136,7 @@ def litellm_config(S):
     for name, wert in (("schul-modell", S["standardmodell"]), ("ausweich", S["ausweichmodell"])):
         aid, _, m = (wert or "").partition("/")
         a = kigw.anbieter(S, aid)
-        if a and m and kigw.MODELL_RE.match(m):
+        if nutzbar(a) and m and kigw.MODELL_RE.match(m):
             alias[name] = m
             if name == "schul-modell":
                 liste.append({"model_name": "schul-modell", "litellm_params": litellm_params(S, a, m)})

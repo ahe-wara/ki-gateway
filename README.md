@@ -80,6 +80,10 @@ Das Update-Protokoll zeigt die SHA-256-Prüfsumme des hochgeladenen Pakets: mit 
 Eine ältere oder gleiche Version wird nur installiert, wenn „auch ältere Version installieren“ angekreuzt ist.
 Die LiteLLM-Version ist fest im Paket hinterlegt und wechselt nur mit einem Gateway-Update.
 
+Tests (Entwicklung, auf Ubuntu 24.04): `apt install python3-pytest python3-flask python3-ldap3 python3-psycopg2 python3-requests shellcheck`,
+dann `python3 -m pytest -q tests`. Die Unit-Tests bilden linuxmuster und LiteLLM nach und laufen auch auf GitHub bei jedem Push.
+Die Skripte in `vm-tests/` prüfen ein echtes Gateway auf einer Test-VM (Einrichtung, Anbieter, Update).
+
 Paket bauen (Entwicklung): `bash ki-gateway/make-release.sh ZIELORDNER` – vorher `VERSION` erhöhen. Erzeugt Paket und `.sha256`.
 Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1` sind möglich.
 

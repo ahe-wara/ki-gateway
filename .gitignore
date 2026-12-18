@@ -4,4 +4,5 @@ __pycache__/
 *.tar.gz.sha256
 *.secret
 .env
-test/cloud-init-*.yaml
+vm-tests/cloud-init-*.yaml
+.pytest_cache/

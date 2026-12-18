@@ -9,7 +9,7 @@ ZIEL=$(cd "${1:-.}" && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/ki-gateway"
-( cd "$QUELLE" && tar --force-local --exclude=./test --exclude=__pycache__ --exclude='*.pyc' -cf - . ) \
+( cd "$QUELLE" && tar --force-local --exclude=./vm-tests --exclude=./tests --exclude=./.github --exclude=./.git --exclude=__pycache__ --exclude='*.pyc' -cf - . ) \
   | ( cd "$TMP/ki-gateway" && tar --force-local -xf - )
 find "$TMP/ki-gateway" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.html' -o -name '*.yml' -o -name '*.md' \
   -o -name 'VERSION' -o -name 'ki-gateway' -o -name '*.service' -o -name '*.timer' -o -name '*.path' \) \

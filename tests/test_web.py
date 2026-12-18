@@ -1,0 +1,238 @@
+"""Web-Oberfläche: Einrichtungscode, Anmeldung, Rollen, CSRF-Schutz und dass alle Seiten fehlerfrei erscheinen."""
+import hashlib
+
+import pytest
+
+import kigw
+from conftest import einstellungen
+
+
+@pytest.fixture
+def web(umgebung, ldap, monkeypatch):
+    import web as w
+    w.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
+    monkeypatch.setattr(w, "LOGFILE", str(umgebung / "web.log"))
+    monkeypatch.setattr(w, "ldap", lambda: ldap)
+    monkeypatch.setattr(w, "gateway_ips", lambda: ["10.0.0.6"])
+    monkeypatch.setattr(w, "monatsabrechnung", lambda monat: [])
+    monkeypatch.setattr(w.time, "sleep", lambda s: None)
+    monkeypatch.setattr(w, "FEHLVERSUCHE", {})
+
+    def bind(L, user, pw, fingerprint=None):
+        if pw != "richtig":
+            raise kigw.Fehler("Anmeldung abgelehnt (Benutzer oder Passwort falsch).")
+        return ldap
+    monkeypatch.setattr(kigw, "ldap_verbindung", bind)
+    ldap.person("tlehrer", rolle="teacher", nachname="Lehrer")
+    ldap.person("mueller", rolle="teacher")
+    ldap.person("admin1", rolle="staff")
+    ldap.person("sekretariat", rolle="staff")
+    ldap.person("anna", klasse="fi23a")
+    ldap.gruppe("p_ki_tlehrer", projekt=True, admins=["tlehrer"], mitglieder=["fi23a"])
+    ldap.gruppe("p_ki_mueller", projekt=True, admins=["mueller"], mitglieder=["fi23a"])
+    return w
+
+
+@pytest.fixture
+def client(web):
+    return web.app.test_client()
+
+
+def csrf(client):
+    client.get("/health")
+    with client.session_transaction() as s:
+        return s["csrf"]
+
+
+def anmelden(client, user, pw="richtig"):
+    return client.post("/login", data={"csrf": csrf(client), "user": user, "pw": pw})
+
+
+def setup_code(code="ABCD-1234-EFGH"):
+    open(kigw.SETUPCODE, "w").write(hashlib.sha256(code.encode()).hexdigest())
+    return code
+
+
+# ---------------------------------------------------------------- CSRF und Einrichtung
+def test_post_ohne_csrf_wird_abgelehnt(client):
+    assert client.post("/login", data={"user": "tlehrer", "pw": "richtig"}).status_code == 400
+    assert client.post("/login", data={"csrf": "falsch", "user": "tlehrer", "pw": "richtig"}).status_code == 400
+
+
+def test_health_ist_offen(client):
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json["einrichtung_fertig"] is True
+
+
+def test_vor_der_einrichtung_nur_der_code(client):
+    einstellungen(lambda s: s.update(einrichtung_fertig=False))
+    for pfad in ["/", "/login", "/abrechnung", "/einstellungen/rollen", "/system", "/p/p_ki_tlehrer"]:
+        r = client.get(pfad)
+        assert r.status_code == 302 and r.location.endswith("/setup"), pfad
+
+
+def test_einrichtungscode(client):
+    einstellungen(lambda s: s.update(einrichtung_fertig=False, erledigt=[]))
+    code = setup_code()
+    r = client.post("/setup", data={"csrf": csrf(client), "code": "FALSCH"}, follow_redirects=True)
+    assert "Der Code stimmt nicht" in r.text
+    r = client.post("/setup", data={"csrf": csrf(client), "code": code.lower()})
+    assert r.status_code == 302
+    assert client.get("/einstellungen/linuxmuster").status_code == 200
+    assert client.get("/abrechnung").location.endswith("/setup")      # Abrechnung erst nach der Einrichtung
+
+
+def test_zu_viele_fehlversuche(client):
+    einstellungen(lambda s: s.update(einrichtung_fertig=False))
+    code = setup_code()
+    for _ in range(10):
+        client.post("/setup", data={"csrf": csrf(client), "code": "FALSCH"})
+    r = client.post("/setup", data={"csrf": csrf(client), "code": code}, follow_redirects=True)
+    assert "Zu viele Fehlversuche" in r.text
+    with client.session_transaction() as s:
+        assert not s.get("setup_ok")
+
+
+def test_notfallcode_gilt_nur_einmal(client):
+    code = setup_code()
+    r = client.post("/setup", data={"csrf": csrf(client), "code": code})
+    assert r.location.endswith("/einstellungen/rollen")
+    client.get("/logout")
+    r = client.post("/setup", data={"csrf": csrf(client), "code": code}, follow_redirects=True)
+    assert "Kein Code aktiv" in r.text
+
+
+# ---------------------------------------------------------------- Anmeldung und Rollen
+def rollen(client):
+    with client.session_transaction() as s:
+        return {k: s.get(k) for k in ("user", "admin", "lehrkraft", "abrechnung")}
+
+
+def test_falsches_passwort(client):
+    r = anmelden(client, "tlehrer", "falsch")
+    assert r.status_code == 200 and "Anmeldung fehlgeschlagen" in r.text and rollen(client)["user"] is None
+
+
+def test_azubis_kommen_nicht_hinein(client):
+    anmelden(client, "anna")
+    assert rollen(client)["user"] is None
+
+
+@pytest.mark.parametrize("eingabe", ["LINUXMUSTER\\TLehrer", "tlehrer@schule.test", " tlehrer "])
+def test_anmeldename_schreibweisen(client, eingabe):
+    anmelden(client, eingabe)
+    assert rollen(client)["user"] == "tlehrer"
+
+
+def test_ldap_injection_im_namen(client):
+    anmelden(client, "*)(sophomorixRole=teacher")
+    assert rollen(client)["user"] is None
+
+
+def test_lehrkraft(client):
+    anmelden(client, "tlehrer")
+    assert rollen(client) == {"user": "tlehrer", "admin": False, "lehrkraft": True, "abrechnung": False}
+    for pfad in ["/einstellungen/rollen", "/system", "/abrechnung", "/abrechnung.csv", "/einstellungen/verteilung/skript"]:
+        assert client.get(pfad).status_code == 403, pfad
+
+
+def test_lehrkraft_sieht_nur_eigene_projekte(client):
+    anmelden(client, "tlehrer")
+    assert client.get("/p/p_ki_mueller").status_code == 403
+    assert client.get("/p/gibt_es_nicht").status_code == 403
+    assert client.get("/").location.endswith("/p/p_ki_tlehrer")
+    assert client.post("/p/p_ki_mueller/budget", data={"csrf": csrf(client)}).status_code == 403
+
+
+def test_admin_als_benutzer(client):
+    anmelden(client, "admin1")
+    assert rollen(client) == {"user": "admin1", "admin": True, "lehrkraft": False, "abrechnung": False}
+    assert client.get("/abrechnung").status_code == 200
+
+
+def test_admin_ueber_verschachtelte_gruppe(client, ldap):
+    ldap.gruppe("it-team", mitglieder=["mueller"])
+    ldap.gruppe("p_gwadmins", untergruppen=["it-team"])
+    einstellungen(lambda s: s["rollen"].update(admin_gruppe="p_gwadmins", admin_benutzer=[]))
+    anmelden(client, "mueller")
+    assert rollen(client)["admin"] is True and rollen(client)["lehrkraft"] is True
+
+
+def test_abrechnung_sieht_nur_die_abrechnung(client):
+    einstellungen(lambda s: s["rollen"].update(abrechnung_benutzer=["sekretariat"]))
+    anmelden(client, "sekretariat")
+    assert rollen(client) == {"user": "sekretariat", "admin": False, "lehrkraft": False, "abrechnung": True}
+    assert client.get("/").location.endswith("/abrechnung")
+    assert client.get("/abrechnung").status_code == 200
+    assert client.get("/abrechnung.csv").status_code == 200
+    for pfad in ["/einstellungen/budgets", "/system", "/p/p_ki_tlehrer"]:
+        assert client.get(pfad).status_code == 403, pfad
+
+
+def test_abmelden(client):
+    anmelden(client, "admin1")
+    client.get("/logout")
+    assert client.get("/abrechnung").location.endswith("/login")
+
+
+@pytest.mark.parametrize("schritt", ["linuxmuster", "modelle", "https", "budgets", "rollen", "verteilung"])
+def test_alle_einstellungsseiten_erscheinen(client, schritt):
+    anmelden(client, "admin1")
+    r = client.get(f"/einstellungen/{schritt}")
+    assert r.status_code == 200 and "Einstellungen" in r.text
+
+
+def test_einrichtung_zeigt_schritte_und_ueberspringen(client):
+    einstellungen(lambda s: s.update(einrichtung_fertig=False, erledigt=["linuxmuster"]))
+    client.post("/setup", data={"csrf": csrf(client), "code": setup_code()})
+    r = client.get("/einstellungen/https")
+    assert "Schritt 3 von 6" in r.text and "Überspringen" in r.text
+    assert "Weiter →" in client.get("/einstellungen/linuxmuster").text
+    assert "Überspringen" not in client.get("/einstellungen/rollen").text
+
+
+def test_admin_rollen_mit_unbekanntem_benutzer(client, web, monkeypatch):
+    anmelden(client, "admin1")
+    r = client.post("/einstellungen/rollen", data={"csrf": csrf(client), "admin_benutzer": "admin1, gibtsnicht",
+                                                   "schulname": "Testschule"}, follow_redirects=True)
+    assert "gibtsnicht gibt es in linuxmuster nicht" in r.text
+    assert kigw.lade_settings()["rollen"]["admin_benutzer"] == ["admin1"]
+
+
+# ---------------------------------------------------------------- Adresse hinter dem Reverse Proxy
+@pytest.mark.parametrize("modus, kette, erwartet", [
+    ("intern", "1.2.3.4", "1.2.3.4"),
+    ("intern", "9.9.9.9, 1.2.3.4", "1.2.3.4"),          # gefälschter Eintrag des Rechners wird ignoriert
+    ("proxy", "10.1.2.3, 10.0.0.254", "10.1.2.3"),      # Caddy hat dem Proxy vertraut
+    ("proxy", "1.2.3.4", "1.2.3.4"),                    # direkt, nicht über den Proxy
+])
+def test_echte_adresse(web, modus, kette, erwartet):
+    einstellungen(lambda s: s["https"].update(modus=modus))
+    with web.app.test_request_context("/", headers={"X-Forwarded-For": kette}):
+        assert web.echte_ip() == erwartet
+
+
+# ---------------------------------------------------------------- Skript für den linuxmuster-Server
+@pytest.mark.parametrize("pfad", ["/srv/x.csv; rm -rf /", "relativ.csv", "/srv/mit leer.csv", "/srv/$(id).csv"])
+def test_terminliste_nur_sichere_pfade(client, pfad):
+    anmelden(client, "admin1")
+    r = client.post("/einstellungen/verteilung", data={"csrf": csrf(client), "adresse": "10.0.0.6",
+                                                       "termine_csv": pfad}, follow_redirects=True)
+    assert "Nicht gespeichert" in r.text
+    assert kigw.lade_settings()["verteilung"]["termine_csv"] != pfad
+
+
+def test_server_skript_ist_gueltiges_bash(web, tmp_path):
+    import shutil
+    import subprocess
+    text = web.SKRIPTE.get_template("server-skript.sh").render(
+        gw="10.0.0.6", csv="/srv/samba/schools/default-school/share/teachers/KI-Termine.csv",
+        hostkey="ssh-ed25519 AAAAC3Nza", version="0.9.1", datum="18.12.2026 12:00",
+        key_keys="-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
+        key_termine="-----BEGIN OPENSSH PRIVATE KEY-----\ndef\n-----END OPENSSH PRIVATE KEY-----")
+    skript = tmp_path / "ki-gateway-server.sh"
+    skript.write_text(text)
+    assert subprocess.run(["bash", "-n", str(skript)]).returncode == 0
+    if shutil.which("shellcheck"):
+        r = subprocess.run(["shellcheck", "-S", "warning", str(skript)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout

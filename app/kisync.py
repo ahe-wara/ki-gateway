@@ -258,11 +258,11 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
     kigw.json_schreiben(kigw.LEHRKRAEFTE, st, 0o640)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--heute", help="Datum für Tests, JJJJ-MM-TT")
     ap.add_argument("--probelauf", action="store_true", help="nichts ändern, nur anzeigen")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     heute = datum(args.heute) if args.heute else dt.date.today()
 
     # nie zwei Läufe gleichzeitig (Timer, Path-Unit, Handaufruf)

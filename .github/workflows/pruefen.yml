@@ -1,0 +1,24 @@
+name: Prüfen
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # dieselbe Ubuntu-Version und dieselben Pakete wie auf dem Gateway
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pakete
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pytest python3-flask python3-ldap3 python3-psycopg2 \
+            python3-requests python3-waitress shellcheck
+      - name: Unit-Tests
+        run: /usr/bin/python3 -m pytest -q tests
+      - name: Shell-Skripte
+        run: shellcheck -S warning install.sh ki-gateway make-release.sh
