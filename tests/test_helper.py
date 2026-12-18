@@ -193,6 +193,9 @@ def datenbank(umgebung, monkeypatch):
         return ""
     monkeypatch.setattr(helper, "psql", psql)
     monkeypatch.setattr(helper.os, "chown", lambda *a: None)
+    # Benutzer und Gruppen des Gateways gibt es auf dem Testrechner nicht
+    monkeypatch.setattr(helper.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": 0})())
+    monkeypatch.setattr(helper.grp, "getgrnam", lambda n: type("G", (), {"gr_gid": 0})())
     monkeypatch.setattr(kigw, "monatsabrechnung", lambda dienst, monat: [{"projekt": f"p_ki_{monat:%m}", "kosten": 1.0}])
     return befehle
 
