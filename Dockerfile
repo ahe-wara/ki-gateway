@@ -2,7 +2,9 @@
 # Welcher Teil läuft, bestimmt der Befehl (siehe app/start.sh und docker-compose.yml).
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS app
 ARG VERSION=0.0.0-dev
+# upgrade: Sicherheitskorrekturen von Debian, auch wenn das Basis-Image noch nicht neu gebaut ist
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       python3 python3-flask python3-waitress python3-ldap3 python3-requests python3-psycopg2 \
       openssh-server openssh-client rsync openssl ca-certificates tzdata tini iproute2 \

@@ -53,7 +53,11 @@ jobs:
           gh label create sicherheit --color B60205 --description "Sicherheitslücken in Images" --force >/dev/null
           OFFEN=$(gh issue list --label sicherheit --state open --json number --jq '.[0].number // empty')
           if [ "$FUNDE" = ja ]; then
-            if [ -n "$OFFEN" ]; then gh issue comment "$OFFEN" --body-file bericht.md
+            MARKE="scan:$(sha256sum bericht.md | cut -c1-16)"      # gleicher Bericht wie letzte Woche: keine neue Mail
+            echo "<!-- $MARKE -->" >> bericht.md
+            if [ -n "$OFFEN" ] && gh issue view "$OFFEN" --comments --json body,comments --jq '[.body, .comments[].body] | join(" ")' | grep -q "$MARKE"; then
+              echo "Bericht unverändert, Issue #$OFFEN bleibt offen"
+            elif [ -n "$OFFEN" ]; then gh issue comment "$OFFEN" --body-file bericht.md
             else gh issue create --title "Sicherheitslücken in Images (Wochenscan)" --label sicherheit --body-file bericht.md; fi
           elif [ -n "$OFFEN" ]; then
             gh issue close "$OFFEN" --comment "Wochenscan ohne Funde (hoch/kritisch) - erledigt."

@@ -4,6 +4,8 @@ Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei 
 
 ## 1.0.0-rc2
 
+**Sicherheitsupdate:** Das Image enthält jetzt die aktuellen Sicherheitskorrekturen von Debian (u. a. libc, zstd).
+
 - Seite „System“ zeigt, wenn auf der Release-Seite eine neuere Version liegt, und hebt Sicherheitsupdates hervor
   (Abfrage bei GitHub höchstens alle 6 Stunden; geht erst, wenn das Repository öffentlich ist).
 - Wöchentlicher Sicherheitsscan (Trivy) von PostgreSQL, LiteLLM, Caddy und dem eigenen Image; Funde landen in
