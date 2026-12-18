@@ -1,0 +1,16 @@
+# Codeprüfung (läuft in der GitHub-Prüfung): ruff check .
+line-length = 135
+target-version = "py312"
+
+[lint]
+# Fehler, Warnungen, unbenutzte Importe, typische Python-Fallen, Sicherheit (bandit)
+select = ["E", "F", "W", "B", "S"]
+ignore = [
+  "E731",   # kurze lambda-Zuweisungen sind hier gewollt
+  "S603", "S607",   # Aufrufe von ip, docker, systemctl, caddy mit festen Argumenten
+  "S108",   # /tmp-Pfade nur in Kommentaren und Tests
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S108", "S311", "B011"]
+"vm-tests/*" = ["S101", "S105", "S106", "S501", "S113", "E501", "E702", "E401"]

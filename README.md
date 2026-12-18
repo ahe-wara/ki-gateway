@@ -84,7 +84,11 @@ Tests (Entwicklung, auf Ubuntu 24.04): `apt install python3-pytest python3-flask
 dann `python3 -m pytest -q tests`. Die Unit-Tests bilden linuxmuster und LiteLLM nach und laufen auch auf GitHub bei jedem Push.
 Die Skripte in `vm-tests/` prüfen ein echtes Gateway auf einer Test-VM (Einrichtung, Anbieter, Update).
 
-Paket bauen (Entwicklung): `bash ki-gateway/make-release.sh ZIELORDNER` – vorher `VERSION` erhöhen. Erzeugt Paket und `.sha256`.
+Herkunft prüfen (sobald das Repo öffentlich ist): `gh attestation verify ki-gateway-X.Y.Z.tar.gz --repo ahe-wara/ki-gateway`
+zeigt, dass das Paket von der GitHub-Pipeline aus diesem Repo gebaut wurde.
+
+Neue Version (Entwicklung): `VERSION` erhöhen, Abschnitt in `CHANGELOG.md` schreiben, Tag `vX.Y.Z` pushen.
+Die Pipeline prüft, baut Paket und `.sha256` und legt das Release an. Lokal zum Testen: `bash make-release.sh ZIELORDNER`.
 Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1` sind möglich.
 
 ## 5. Befehle für den Notfall (auf dem Gateway)

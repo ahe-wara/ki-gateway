@@ -220,7 +220,7 @@ def litellm_bereit(sekunden=180):
     ende = time.time() + sekunden
     while time.time() < ende:
         try:
-            with urllib.request.urlopen(kigw.LITELLM_URL + "/health/liveliness", timeout=5) as r:
+            with urllib.request.urlopen(kigw.LITELLM_URL + "/health/liveliness", timeout=5) as r:  # noqa: S310 feste Adresse
                 if r.status == 200:
                     return True
         except OSError:

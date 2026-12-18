@@ -49,7 +49,8 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict"
 app.jinja_env.filters["euro"] = lambda x: f"{x:.2f}".replace(".", ",")
 app.jinja_env.filters["preis"] = lambda x: f"{x:g}".replace(".", ",") if isinstance(x, (int, float)) else ""
 app.jinja_env.filters["euro_genau"] = lambda x: (f"{x:.2f}" if x >= 1 or x == 0 else f"{x:.4f}").replace(".", ",")
-SKRIPTE = Environment(loader=FileSystemLoader(os.path.join(kigw.APPDIR, "templates")), autoescape=False,
+# Shell-Skript, kein HTML: kein Escaping; alle eingesetzten Werte sind vorher geprüft (Host, Pfad, Schlüssel)
+SKRIPTE = Environment(loader=FileSystemLoader(os.path.join(kigw.APPDIR, "templates")), autoescape=False,  # noqa: S701
                       keep_trailing_newline=True)
 FEHLVERSUCHE = {}
 
@@ -296,7 +297,6 @@ def post_linuxmuster(f, _files):
                 "binddn": f"CN=global-binduser,OU=Management,OU=GLOBAL,{basedn}" if basedn else ""}, False
     if not f.get("bestaetigt") or f.get("fingerprint") != z["fingerprint"]:
         raise kigw.Fehler("Bitte zuerst „Zertifikat holen“ und den Fingerabdruck bestätigen.")
-    S = kigw.lade_settings()
     pw = f.get("passwort", "") or kigw.geheimnis("ldap", DIENST)
     binddn, basedn = f.get("binddn", "").strip(), f.get("basedn", "").strip()
     if not binddn or not pw:

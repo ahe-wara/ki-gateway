@@ -1,0 +1,31 @@
+name: Fehler melden
+description: Etwas funktioniert nicht wie beschrieben
+labels: [fehler]
+body:
+  - type: markdown
+    attributes:
+      value: Bitte keine Keys, Passwörter, Namen von Azubis oder Lehrkräften und keine Schul-Adressen eintragen.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: steht auf der Seite „System“
+      placeholder: 0.9.2
+    validations:
+      required: true
+  - type: textarea
+    id: was
+    attributes:
+      label: Was ist passiert, was hätten Sie erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+  - type: textarea
+    id: log
+    attributes:
+      label: Meldungen
+      description: Ausgabe von `sudo ki-gateway log 50` (vorher Namen und Keys entfernen)
+      render: text
