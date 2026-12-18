@@ -162,6 +162,7 @@ def grundeinstellungen():
     s["https"].update(hostname="ki.schule.test")
     s["rollen"].update(admin_benutzer=["admin1"])
     s["lehrkraefte"].update(aktiv=False)
+    s["verteilung"].update(home=True)            # Tests der Zugangsdateien; ohne: test_kisync, „ohne Home“
     return s
 
 

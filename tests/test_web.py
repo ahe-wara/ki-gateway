@@ -116,8 +116,9 @@ def test_falsches_passwort(client):
     assert r.status_code == 200 and "Anmeldung fehlgeschlagen" in r.text and rollen(client)["user"] is None
 
 
-def test_azubis_kommen_nicht_hinein(client):
-    anmelden(client, "anna")
+def test_unbekannte_rolle_kommt_nicht_hinein(client, ldap):
+    ldap.person("gast", rolle="examuser")
+    anmelden(client, "gast")
     assert rollen(client)["user"] is None
 
 
@@ -412,3 +413,117 @@ def test_server_skript_mit_port_der_abholung(client, monkeypatch):
     text = client.get("/einstellungen/verteilung/skript").text
     assert "echo '[10.0.0.6]:2222 ssh-ed25519 AAAAHOSTKEY' >" in text
     assert "GW=abholen@10.0.0.6" in text and 'SSH="ssh -p 2222 ' in text
+
+
+# ---------------------------------------------------------------- „Mein KI-Zugang“: Azubis holen ihren Key selbst ab
+class FakeKeys:
+    """LiteLLM-Schlüsselverwaltung für die Web-Tests."""
+    def __init__(self, fehler=False):
+        self.aufrufe, self.fehler = [], fehler
+
+    def __call__(self, methode, pfad, **kw):
+        self.aufrufe.append((pfad, kw.get("json") or kw.get("params")))
+        werte = {"/key/info": {"info": {"key_alias": "p_ki_tlehrer-1234abcd", "team_id": "team-1", "spend": 0.3,
+                                        "max_budget": 0.5, "budget_duration": "1d", "models": ["schul-modell"],
+                                        "rpm_limit": 10, "metadata": {"projekt": "p_ki_tlehrer"}, "blocked": None}},
+                 "/key/generate": {"key": "sk-NEUERKEY123456wxyz"}}
+        if pfad == "/key/generate" and self.fehler:
+            raise web_modul().requests.ConnectionError("weg")
+        return type("Antwort", (), {"json": lambda s: werte.get(pfad, {})})()
+
+    def pfade(self):
+        return [p for p, _ in self.aufrufe]
+
+
+def web_modul():
+    import web as w
+    return w
+
+
+@pytest.fixture
+def zugang(web, monkeypatch):
+    kigw.json_schreiben(kigw.STATE, {"p_ki_tlehrer": {
+        "team_id": "team-1", "heute": {"datum": __import__("datetime").date.today().isoformat(), "aktiv": True,
+                                       "grund": "Termin"}, "tage": [],
+        "azubis": {"anna": {"alias": "p_ki_tlehrer-1234abcd", "token": "a" * 64, "maske": "sk-…abcd",
+                            "gesperrt": False, "models": ["schul-modell"], "max_budget": 0.5}}}})
+    keys = FakeKeys()
+    monkeypatch.setattr(web, "litellm", keys)
+    return keys
+
+
+def test_azubi_sieht_nur_den_eigenen_zugang(client, zugang):
+    anmelden(client, "anna")
+    assert rollen(client) == {"user": "anna", "admin": False, "lehrkraft": False, "abrechnung": False}
+    assert client.get("/").location.endswith("/zugang")
+    for seite in ["/system", "/abrechnung", "/einstellungen", "/p/p_ki_tlehrer", "/einstellungen/verteilung/skript"]:
+        assert client.get(seite).location.endswith("/zugang"), seite
+    text = client.get("/zugang").text
+    assert "Projekt p_ki_tlehrer" in text and "heute freigegeben" in text and "Key anzeigen" in text
+    assert "https://ki.schule.test/v1" in text and "0.30 von 0.50" in text and "sk-…abcd" not in text
+
+
+def test_azubi_in_admin_gruppe_bleibt_azubi(client, zugang):
+    einstellungen(lambda s: s["rollen"].update(admin_benutzer=["admin1", "anna"]))
+    anmelden(client, "anna")
+    assert rollen(client)["admin"] is False and client.get("/system").location.endswith("/zugang")
+
+
+def test_key_wird_einmal_gezeigt_alter_gesperrt(client, zugang, web):
+    anmelden(client, "anna")
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "p_ki_tlehrer"})
+    assert "sk-NEUERKEY123456wxyz" in r.text and r.headers["Cache-Control"] == "no-store"
+    assert zugang.pfade() == ["/key/info", "/key/update", "/key/block", "/key/generate"]
+    umbenannt, gesperrt, neu = (d for p, d in zugang.aufrufe[1:])
+    assert umbenannt["key"] == gesperrt["key"] == "a" * 64 and umbenannt["key_alias"].startswith("p_ki_tlehrer-1234abcd-ersetzt-")
+    assert neu["key_alias"] == "p_ki_tlehrer-1234abcd" and neu["spend"] == 0.3 and neu["team_id"] == "team-1"
+    assert neu["max_budget"] == 0.5 and neu["budget_duration"] == "1d"
+    gespeichert = open(kigw.WEBDATA).read() + open(kigw.STATE).read() + open(web.LOGFILE).read()
+    assert "NEUERKEY" not in gespeichert and kigw.key_token("sk-NEUERKEY123456wxyz") in gespeichert
+    text = client.get("/zugang").text                 # danach nur noch maskiert
+    assert "sk-…wxyz" in text and "NEUERKEY" not in text and "Neuen Key erzeugen" in text
+    client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "p_ki_tlehrer"})
+    assert zugang.aufrufe[-3][1]["key"] == kigw.key_token("sk-NEUERKEY123456wxyz")   # sperrt den neuesten
+
+
+def test_hoechstens_fuenf_keys_am_tag(client, zugang):
+    anmelden(client, "anna")
+    for _ in range(6):
+        r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "p_ki_tlehrer"}, follow_redirects=True)
+    assert "Heute wurden schon 5 neue Keys erzeugt" in r.text and zugang.pfade().count("/key/generate") == 5
+
+
+def test_fremdes_projekt_und_ohne_csrf(client, zugang):
+    anmelden(client, "anna")
+    assert client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "p_ki_mueller"}).status_code == 403
+    assert client.post("/zugang/neu", data={"projekt": "p_ki_tlehrer"}).status_code == 400
+    assert zugang.aufrufe == []
+
+
+def test_fehler_beim_erzeugen_stellt_alten_key_wieder_her(client, zugang):
+    zugang.fehler = True
+    anmelden(client, "anna")
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "p_ki_tlehrer"}, follow_redirects=True)
+    assert "konnte gerade nicht erzeugt werden" in r.text
+    assert zugang.pfade()[:6] == ["/key/info", "/key/update", "/key/block", "/key/generate", "/key/update", "/key/unblock"]
+    assert zugang.aufrufe[4][1]["key_alias"] == "p_ki_tlehrer-1234abcd"
+
+
+def test_lehrkraft_sieht_ihren_lehrkraefte_key(client, zugang):
+    kigw.json_schreiben(kigw.LEHRKRAEFTE, {"team_id": "team-9", "gesperrt": False, "keys": {
+        "tlehrer": {"alias": "lehrkraefte-1", "key": "sk-alt0000", "gesperrt": False, "models": ["schul-modell"]}}})
+    anmelden(client, "tlehrer")
+    text = client.get("/zugang").text
+    assert "Lehrkräfte-Zugang" in text and "sk-…0000" in text and "Neuen Key erzeugen" in text   # Datei im Home
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "lehrkraefte"})
+    assert "sk-NEUERKEY123456wxyz" in r.text and zugang.aufrufe[1][1]["key"] == kigw.key_token("sk-alt0000")
+
+
+def test_verteilung_ohne_home_braucht_keine_adresse(client):
+    anmelden(client, "admin1")
+    r = client.post("/einstellungen/verteilung", data={"csrf": csrf(client), "adresse": "",
+                                                       "termine_csv": "/srv/KI-Termine.csv"}, follow_redirects=True)
+    assert "Mein KI-Zugang" in r.text and kigw.lade_settings()["verteilung"]["home"] is False
+    r = client.post("/einstellungen/verteilung", data={"csrf": csrf(client), "adresse": "", "home": "1",
+                                                       "termine_csv": "/srv/KI-Termine.csv"}, follow_redirects=True)
+    assert "Nicht gespeichert" in r.text

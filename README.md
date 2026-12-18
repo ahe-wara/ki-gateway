@@ -7,8 +7,8 @@ Alles Einstellbare geht im Browser. Nur die Erstinstallation ist ein Befehl.
 > (eine Schule, ein Server). Rückmeldungen über die Issues sind willkommen.
 
 **Was es macht:** Eine Lehrkraft legt in linuxmuster ein Projekt mit dem Präfix `p_ki_` an und trägt Klassen oder Azubis ein.
-Das Gateway erzeugt für jede Person einen eigenen API-Key mit Tagesbudget, gültig nur an den Projekttagen, und der
-linuxmuster-Server legt ihn als Textdatei ins Home-Laufwerk. Die Azubis nutzen ihn in jedem Werkzeug, das die OpenAI-API spricht.
+Das Gateway erzeugt für jede Person einen eigenen API-Key mit Tagesbudget, gültig nur an den Projekttagen. Die
+Azubis holen ihn selbst im Gateway ab (Anmeldung mit dem linuxmuster-Konto, Seite „Mein KI-Zugang“). Die Azubis nutzen ihn in jedem Werkzeug, das die OpenAI-API spricht.
 Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Projekt sind dabei.
 
 **Voraussetzungen:** linuxmuster.net 7.x (LDAPS, sophomorix-Projekte), ein Ubuntu-24.04-Server im Schulnetz,
@@ -53,7 +53,7 @@ Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode ein
 | HTTPS | Hostname, Zertifikat: selbst signiert, Let's Encrypt, eigenes hochladen oder hinter Reverse Proxy | Hostname im linuxmuster-DNS eintragen. Bei „selbst signiert“ das CA-Zertifikat (Link auf der Seite) auf die Schulrechner verteilen. Reverse Proxy: siehe unten. |
 | Budgets und Deckel | Projekt-Präfix, Laufzeit, Tagesbudget, Erhöhung, Schul-Deckel, Lehrkräfte-Keys | Werte wie in der Präsentation vorbelegt (0,50 €/Tag, 15 €/Tag und 75 €/Woche Schule, 10 €/Monat Lehrkraft). |
 | Rollen | Admins und Abrechnung (linuxmuster-Gruppe und/oder Benutzer), Schulname, Logo | Mindestens ein Admin ist Pflicht. |
-| Verteilung | Adresse des Gateways für den Server, Pfad der Terminliste, Skript für den Server | Skript herunterladen, auf den linuxmuster-Server kopieren, dort `bash ki-gateway-server.sh` als root, danach löschen. |
+| Verteilung (optional) | Keys zusätzlich als Datei ins Home-Laufwerk, Terminliste: Adresse des Gateways für den Server, Pfad der Terminliste, Skript für den Server | Nur wenn gewünscht: Haken „Key zusätzlich ins Home-Laufwerk legen“, Skript herunterladen, auf den linuxmuster-Server kopieren, dort `bash ki-gateway-server.sh` als root, danach löschen. Ohne Haken speichert das Gateway keine Keys im Klartext. |
 
 „Einrichtung abschließen“ verbraucht den Code. Danach Anmeldung mit dem linuxmuster-Konto.
 Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
@@ -68,14 +68,19 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
 
 ## 3. Im Alltag
 
-- **Lehrkräfte** legen in der linuxmuster-Oberfläche ein Projekt `p_ki_…` an und fügen Azubis oder Klassen hinzu. Nach wenigen Minuten liegt `KI-Zugang-p_ki_….txt` im Home der Azubis. Projekt löschen = alles gesperrt.
+- **Lehrkräfte** legen in der linuxmuster-Oberfläche ein Projekt `p_ki_…` an und fügen Azubis oder Klassen hinzu. Projekt löschen = alles gesperrt.
+- **Azubis** melden sich wenige Minuten später unter `https://<hostname>/` mit ihrem linuxmuster-Konto an und sehen unter
+  **„Mein KI-Zugang“** pro Projekt: freigegebene Tage, Budget heute, API-Adresse, Modell und Beispiele (curl, Python, VS Code).
+  „Key anzeigen“ zeigt den Key genau einmal (Kopieren, als .txt herunterladen); danach erscheint er nur noch maskiert (`sk-…abcd`).
+  Verloren: „Neuen Key erzeugen“, der alte ist sofort gesperrt, Budget und Verbrauch von heute bleiben (höchstens 5 neue Keys pro Tag).
+  Mit der Option „Home-Laufwerk“ liegt zusätzlich `KI-Zugang-p_ki_….txt` im Home.
   Laufzeit: 1 Tag ab Anlage, `p_ki_hausmesse-3` = 3 Tage, oder Tage im Kalender auf der Seite des Gateways.
 - **Seite „Meine Projekte“** (Lehrkräfte): Kalender, Verbrauch mit Klarnamen, Budget für heute erhöhen.
 - **Abrechnung** (Admins und Abrechnung-Konten): Kosten pro Monat und Projekt, CSV für Excel.
-- **Lehrkräfte-Keys**: `KI-Zugang-lehrkraefte.txt` im Lehrer-Home, gilt jeden Tag, Monatsbudget.
+- **Lehrkräfte-Keys**: unter „Mein KI-Zugang“ (mit Option Home-Laufwerk auch als `KI-Zugang-lehrkraefte.txt`), gilt jeden Tag, Monatsbudget.
 - **Terminliste** (optional): `KI-Termine.csv` im Lehrer-Tauschordner (`Projekt;Von;Bis;Lehrkraft;Bemerkung`).
 
-API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus der Datei. Nur `/v1` ist von außen erreichbar.
+API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus „Mein KI-Zugang“. Nur `/v1` ist von außen erreichbar.
 
 ## 4. Update und Sicherung
 
@@ -135,7 +140,8 @@ Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1`
 | Web-Oberfläche | `web` (Benutzer `kiweb`, nur lesbares Dateisystem, keine Docker-Rechte); liest die Datenbank mit eigenem Lesezugang (`kigw_read`, nur Abrechnungstabellen) |
 | kisync | `kisync` (Benutzer `kisync`); jede Minute und sofort nach Änderungen im Web |
 | Steuerung | `steuerung` (root) ist der einzige Teil mit Zugriff auf Docker: Aufträge aus dem Web (Geheimnisse, LiteLLM-Konfiguration, Caddy, Sicherung, Update), nachts die Löschfrist. Nur feste Aufträge, jede Angabe wird geprüft; keine offenen Ports. |
-| Abholung | `abholung`: SSH auf Port 2222, nur Benutzer `abholen` mit Schlüssel, nur `rrsync` (`/srv/kisync/keys` lesen, `/srv/kisync/termine` schreiben), fester Host-Schlüssel |
+| Keys | Die Web-Oberfläche zeigt einen Key nur in dem Moment, in dem er erzeugt wird; gespeichert werden nur SHA-256-Prüfsumme und die letzten 4 Zeichen. Klartext nur mit Option „Home-Laufwerk“ (für die Dateien). Jede Erzeugung steht im Protokoll (ohne Key). Azubi-Konten sehen nur „Mein KI-Zugang“, auch wenn sie unter „Rollen“ eingetragen sind. |
+| Abholung (optional) | `abholung`: SSH auf Port 2222, nur Benutzer `abholen` mit Schlüssel, nur `rrsync` (`/srv/kisync/keys` lesen, `/srv/kisync/termine` schreiben), fester Host-Schlüssel |
 | Einstellungen | `/var/lib/ki-gateway/web/settings.json` (keine Geheimnisse) |
 | Geheimnisse | `/etc/ki-gateway/secrets/<dienst>/` und `/opt/ki-gateway/.env`, jeweils 600 |
 | linuxmuster | LDAPS mit festem Zertifikats-Fingerabdruck; Klarnamen nur in der Web-Oberfläche, LiteLLM kennt nur Pseudonyme |

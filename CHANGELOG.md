@@ -2,6 +2,19 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc3
+
+- **Key-Abholung im Web:** Azubis melden sich mit ihrem linuxmuster-Konto an und holen ihren Key unter
+  „Mein KI-Zugang“ selbst ab, Lehrkräfte dort ihren Lehrkräfte-Key. Pro Projekt: freigegebene Tage, Budget heute,
+  API-Adresse, Modell und Beispiele (curl, Python, VS Code/OpenClaw). Auf dem linuxmuster-Server läuft dafür nichts.
+- Key im Stil der KI-Anbieter: sonst nur maskiert, vollständig genau einmal beim Erzeugen (Kopieren, .txt). „Neuen Key
+  erzeugen“ sperrt den alten sofort; Pseudonym, Projekt, Budget und der Verbrauch von heute gehen über. Höchstens 5 pro Tag.
+- Ohne Home-Laufwerk speichert das Gateway keine Keys mehr im Klartext (nur Prüfsumme und letzte 4 Zeichen).
+- Keys als Datei ins Home-Laufwerk (Server-Skript) sind jetzt optional, für neue Installationen aus. Bestehende
+  Installationen mit Skript behalten sie, bis der Admin unter Einstellungen → Verteilung den Haken entfernt.
+  Der Schritt „Verteilung“ im Assistenten ist optional.
+- Abrechnung: ersetzte Keys zählen nicht doppelt als Azubi.
+
 ## 1.0.0-rc2
 
 **Sicherheitsupdate:** Das Image enthält jetzt die aktuellen Sicherheitskorrekturen von Debian (u. a. libc, zstd).

@@ -121,6 +121,11 @@ def aendere_web(fn):
     return kigw.aendere_json(kigw.WEBDATA, wrap)
 
 
+def token(a, neu=None):
+    """Kennung eines Keys für LiteLLM: im Web neu erzeugt (kisync übernimmt ihn gleich), sonst aus dem Zustand."""
+    return (neu or {}).get("token") or a.get("token") or kigw.key_token(a["key"])
+
+
 def litellm(methode, pfad, **kw):
     r = requests.request(methode, kigw.LITELLM_URL + pfad, timeout=kw.pop("timeout", 15),
                          headers={"Authorization": f"Bearer {kigw.geheimnis('master-key', DIENST)}"}, **kw)
@@ -163,6 +168,8 @@ def schutz():
         return None
     if "user" not in session:
         return redirect(url_for("login"))
+    if session.get("nur_zugang") and ep not in ("mein_zugang", "key_erzeugen", "logout"):
+        return redirect(url_for("mein_zugang"))       # Azubis sehen nur ihren eigenen Zugang
     return None
 
 
@@ -558,13 +565,17 @@ def post_rollen(f, _files):
 def post_verteilung(f, _files):
     adresse = f.get("adresse", "").strip()
     csv = f.get("termine_csv", "").strip()
-    if not kigw.gueltiger_host(adresse):
+    home = bool(f.get("home"))
+    if (adresse or home) and not kigw.gueltiger_host(adresse):
         raise kigw.Fehler("Bitte die Adresse angeben, unter der der Schulserver das Gateway erreicht.")
     if not re.fullmatch(r"/[A-Za-z0-9._/-]{1,250}", csv):
         raise kigw.Fehler("Pfad der Terminliste: absoluter Pfad ohne Leerzeichen.")
-    kigw.aendere_settings(lambda s: s["verteilung"].update(adresse=adresse, termine_csv=csv))
+    kigw.aendere_settings(lambda s: s["verteilung"].update(adresse=adresse, termine_csv=csv, home=home))
     erledigt("verteilung")
-    return {"meldung": "Gespeichert. Jetzt das Skript für den Schulserver herunterladen."}, False
+    if home:
+        return {"meldung": "Gespeichert. Jetzt das Skript für den Schulserver herunterladen."}, False
+    return {"meldung": "Gespeichert. Keys gibt es nur unter „Mein KI-Zugang“; Dateien in den Home-Laufwerken "
+                       "werden beim nächsten Abholen entfernt."}, False
 
 
 HANDLER = {"linuxmuster": post_linuxmuster, "modelle": post_modelle, "https": post_https,
@@ -767,15 +778,18 @@ def login():
             e = c.entries[0]
             R = S["rollen"]
             lehrkraft = str(e.sophomorixRole) == "teacher"
+            azubi = str(e.sophomorixRole) == "student"
             admin = user in R["admin_benutzer"] or mitglied(c, basedn, e.entry_dn, R["admin_gruppe"])
             abrechnung = user in R["abrechnung_benutzer"] or mitglied(c, basedn, e.entry_dn, R["abrechnung_gruppe"])
-            if not (lehrkraft or admin or abrechnung):
+            if not (lehrkraft or admin or abrechnung or azubi):
                 raise kigw.Fehler("keine Rolle")
             session.clear()
-            session.update(user=user, name=f"{e.givenName} {e.sn}", lehrkraft=lehrkraft, admin=admin,
-                           abrechnung=abrechnung, csrf=secrets.token_hex(16))
+            session.update(user=user, name=f"{e.givenName} {e.sn}", lehrkraft=lehrkraft, admin=admin and not azubi,
+                           abrechnung=abrechnung and not azubi, nur_zugang=azubi, csrf=secrets.token_hex(16))
+            if azubi and (admin or abrechnung):
+                protokoll("Azubi-Konto in Admin/Abrechnung eingetragen - nur „Mein KI-Zugang“ freigegeben")
             protokoll(f"angemeldet ({'Admin ' if admin else ''}{'Lehrkraft ' if lehrkraft else ''}"
-                      f"{'Abrechnung' if abrechnung else ''})")
+                      f"{'Abrechnung ' if abrechnung else ''}{'Azubi' if azubi else ''})")
             return redirect(url_for("start"))
         except (kigw.Fehler, IndexError) as e:
             anmeldung_fehlgeschlagen(ip, user)
@@ -784,7 +798,7 @@ def login():
             if "Zertifikat" in str(e):
                 flash(str(e))
             else:
-                flash("Anmeldung fehlgeschlagen. Nur Lehrkräfte, Admins und Abrechnung mit linuxmuster-Konto.")
+                flash("Anmeldung fehlgeschlagen. Bitte Benutzername und Passwort von linuxmuster prüfen.")
     return render_template("login.html")
 
 
@@ -815,6 +829,8 @@ def projekt_pruefen(projekt):
 
 @app.route("/")
 def start():
+    if session.get("nur_zugang"):
+        return redirect(url_for("mein_zugang"))
     if not session.get("lehrkraft"):
         return redirect(url_for("abrechnung") if session.get("abrechnung") else url_for("system"))
     projekte = meine_projekte()
@@ -860,7 +876,7 @@ def projekt(projekt):
              "key": bool(a and not a.get("gesperrt")), "spend": None, "budget": None, "reset": None}
         if z["key"]:
             try:
-                info = litellm("GET", "/key/info", params={"key": a["key"]}).json().get("info", {})
+                info = litellm("GET", "/key/info", params={"key": token(a)}).json().get("info", {})
                 z["spend"] = float(info.get("spend") or 0)
                 z["budget"] = float(info.get("max_budget") or A["tagesbudget"])
                 if info.get("budget_reset_at"):
@@ -942,13 +958,13 @@ def budget(projekt):
         if not a or a.get("gesperrt"):
             continue
         try:
-            info = litellm("GET", "/key/info", params={"key": a["key"]}).json().get("info", {})
+            info = litellm("GET", "/key/info", params={"key": token(a)}).json().get("info", {})
             alt = float(info.get("max_budget") or A["tagesbudget"])
             neu = round(min(alt + A["schritt"], A["max_tagesbudget"]), 2)
             if neu <= alt:
                 grenze += 1
                 continue
-            litellm("POST", "/key/update", json={"key": a["key"], "max_budget": neu})
+            litellm("POST", "/key/update", json={"key": token(a), "max_budget": neu})
         except requests.RequestException:
             flash("LiteLLM nicht erreichbar.")
             break
@@ -962,6 +978,126 @@ def budget(projekt):
     if grenze:
         flash(f"{grenze} Azubi(s) sind schon an der Obergrenze von {e(A['max_tagesbudget'])} €. Mehr nur über die IT.")
     return redirect(url_for("projekt", projekt=projekt) + "#azubis")
+
+
+# ---------------------------------------------------------------- Seite „Mein KI-Zugang“ (Azubis und Lehrkräfte)
+KEYS_PRO_TAG = 5                                  # neue Keys je Person und Tag (Schutz vor Spielereien)
+
+
+def eigene_zugaenge():
+    """Zugänge der angemeldeten Person: [(projekt, eintrag)], Lehrkräfte-Key unter „lehrkraefte“."""
+    sam = session["user"]
+    erg = []
+    if session.get("nur_zugang"):
+        for projekt, st in sorted(lade_json(kigw.STATE).items()):
+            a = st.get("azubis", {}).get(sam)
+            if a and not a.get("gesperrt"):
+                erg.append((projekt, a, st))
+    elif session.get("lehrkraft"):
+        lk = lade_json(kigw.LEHRKRAEFTE)
+        a = lk.get("keys", {}).get(sam)
+        if a and not a.get("gesperrt"):
+            erg.append(("lehrkraefte", a, lk))
+    return erg
+
+
+def api_adresse(S):
+    host = S["https"]["hostname"] or request.host
+    return f"https://{host}/v1"
+
+
+@app.route("/zugang")
+def mein_zugang():
+    S = kigw.lade_settings()
+    neue = lade_web().get("neue_keys", {})
+    karten = []
+    for projekt, a, st in eigene_zugaenge():
+        a = kigw.key_eintrag(dict(a), True)       # ältere Einträge: Maske aus dem Klartext
+        neu = neue.get(projekt, {}).get(session["user"])
+        k = {"projekt": projekt, "lehrkraft": projekt == "lehrkraefte", "maske": (neu or a).get("maske", ""),
+             "abgeholt": bool(neu) or bool(a.get("key") and S["verteilung"]["home"]),
+             "modelle": a.get("models") or [], "spend": None, "budget": a.get("max_budget"), "reset": None,
+             "frei": None, "grund": "", "tage": []}
+        if k["lehrkraft"]:
+            k["frei"] = not st.get("gesperrt")
+            k["grund"] = "gilt an allen Tagen, Monatsbudget" if k["frei"] else (st.get("deckel") or {}).get("gesperrt", "")
+        else:
+            h = st.get("heute") or {}
+            k["frei"] = h.get("aktiv") if h.get("datum") == dt.date.today().isoformat() else None
+            k["grund"] = h.get("grund", "")
+            k["tage"] = [dt.date.fromisoformat(t) for t in st.get("tage", [])]
+        try:
+            info = litellm("GET", "/key/info", params={"key": token(a, neu)}).json().get("info", {})
+            k["spend"] = float(info.get("spend") or 0)
+            k["budget"] = float(info.get("max_budget") or k["budget"] or 0)
+        except requests.RequestException:
+            pass
+        karten.append(k)
+    return render_template("zugang.html", karten=karten, api=api_adresse(S), neu=None)
+
+
+@app.post("/zugang/neu")
+def key_erzeugen():
+    """Neuen Key erzeugen und genau einmal zeigen. Der alte wird sofort gesperrt; Budget, Verbrauch heute,
+    Gruppe (Projekt) und Pseudonym gehen auf den neuen über. Der Klartext wird nirgends gespeichert."""
+    S = kigw.lade_settings()
+    sam, projekt = session["user"], request.form.get("projekt", "")
+    treffer = [(p, a, st) for p, a, st in eigene_zugaenge() if p == projekt]
+    if not treffer:
+        abort(403)
+    _, a, _ = treffer[0]
+    heute = dt.date.today().isoformat()
+    web = lade_web()
+    zaehler = web.get("key_zaehler", {})
+    if zaehler.get("datum") == heute and zaehler.get("anzahl", {}).get(sam, 0) >= KEYS_PRO_TAG:
+        flash(f"Nicht möglich: Heute wurden schon {KEYS_PRO_TAG} neue Keys erzeugt. Morgen wieder.")
+        return redirect(url_for("mein_zugang"))
+    alt = token(a, web.get("neue_keys", {}).get(projekt, {}).get(sam))
+    try:
+        info = litellm("GET", "/key/info", params={"key": alt}).json().get("info", {})
+        if info.get("blocked") or not info.get("key_alias"):
+            raise kigw.Fehler("Key gesperrt")
+        alias = info["key_alias"]
+        litellm("POST", "/key/update", json={"key": alt, "key_alias": f"{alias}-ersetzt-{int(time.time())}"})
+        litellm("POST", "/key/block", json={"key": alt})
+        try:
+            neu = litellm("POST", "/key/generate", json={
+                "key_alias": alias, "team_id": info.get("team_id"), "budget_duration": info.get("budget_duration"),
+                "max_budget": info.get("max_budget"), "spend": float(info.get("spend") or 0),
+                "models": info.get("models") or [], "rpm_limit": info.get("rpm_limit"),
+                "metadata": info.get("metadata") or {}}).json()["key"]
+        except (requests.RequestException, KeyError, ValueError):
+            litellm("POST", "/key/update", json={"key": alt, "key_alias": alias})     # alten Key zurück
+            litellm("POST", "/key/unblock", json={"key": alt})
+            raise
+    except (requests.RequestException, kigw.Fehler, ValueError):
+        protokoll(f"Neuer Key fehlgeschlagen ({projekt})")
+        flash("Nicht möglich: Der Key konnte gerade nicht erzeugt werden. Bitte später noch einmal.")
+        return redirect(url_for("mein_zugang"))
+
+    def merken(d):
+        d.setdefault("neue_keys", {}).setdefault(projekt, {})[sam] = {
+            "token": kigw.key_token(neu), "maske": kigw.key_maske(neu), "zeit": dt.datetime.now().isoformat("T", "seconds")}
+        z = d.get("key_zaehler", {})
+        if z.get("datum") != heute:
+            z = {"datum": heute, "anzahl": {}}
+        z["anzahl"][sam] = z["anzahl"].get(sam, 0) + 1
+        d["key_zaehler"] = z
+    aendere_web(merken)                           # kisync übernimmt den neuen Key in seinen Zustand
+    protokoll(f"Neuer Key erzeugt ({projekt}, {alias}); alter Key gesperrt")
+    karte = {"projekt": projekt, "lehrkraft": projekt == "lehrkraefte", "maske": kigw.key_maske(neu)}
+    antwort = app.make_response(render_template("zugang.html", karten=[], api=api_adresse(S), neu=neu, karte=karte,
+                                                dateitext=zugangsdatei(projekt, api_adresse(S), neu, a)))
+    antwort.headers["Cache-Control"] = "no-store"
+    return antwort
+
+
+def zugangsdatei(projekt, api, key, a):
+    wer = "Lehrkräfte" if projekt == "lehrkraefte" else f"Projekt {projekt}"
+    modelle = a.get("models") or ["schul-modell"]
+    return (f"KI-Zugang ({wer})\n\nAPI-Adresse (OpenAI-kompatibel): {api}\nModell: {modelle[0]}\n"
+            f"Weitere Modelle: {', '.join(modelle[1:]) or '-'}\nKey: {key}\n\n"
+            "Den Key nicht weitergeben und nicht in Code-Repositories hochladen.\n")
 
 
 # ---------------------------------------------------------------- Abrechnung

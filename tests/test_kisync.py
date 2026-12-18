@@ -147,7 +147,7 @@ def test_azubi_verlaesst_projekt_key_gesperrt_und_datei_weg(lauf, projekt, ldap,
     ldap.gruppen["fi23a"]["mitglieder"].discard("ben")
     api = lauf(heute)
     (block,) = api.pfade("/key/block")
-    assert block["key"] == state(projekt)["azubis"]["ben"]["key"]
+    assert block["key"] == state(projekt)["azubis"]["ben"]["token"] == kigw.key_token(state(projekt)["azubis"]["ben"]["key"])
     assert datei(projekt, "ben") is None and datei(projekt, "anna")
     ldap.gruppen["fi23a"]["mitglieder"].add("ben")
     assert lauf(heute).pfade("/key/unblock") == [block]
@@ -201,7 +201,7 @@ def test_budget_erhoehung_gilt_nur_heute(lauf, projekt, heute):
     kigw.json_schreiben(kigw.WEBDATA, {"erhoehungen": {projekt: {"anna": {"datum": heute.isoformat(), "budget": 1.0}}}})
     api = lauf(heute)
     (upd,) = api.pfade("/key/update")
-    assert upd["max_budget"] == 1.0 and upd["key"] == state(projekt)["azubis"]["anna"]["key"]
+    assert upd["max_budget"] == 1.0 and upd["key"] == state(projekt)["azubis"]["anna"]["token"]
     (upd,) = lauf(heute + dt.timedelta(days=1)).pfade("/key/update")
     assert upd["max_budget"] == 0.5
 
@@ -288,3 +288,37 @@ def test_letzter_lauf_fuer_die_systemseite(umgebung, monkeypatch):
     monkeypatch.setattr(kisync, "main", kaputt)
     assert kisync.ein_lauf([]) is False
     assert json.load(open(kigw.LETZTER_LAUF))["ergebnis"] == "Fehler: LDAP weg"
+
+
+# ---------------------------------------------------------------- Abholen im Web statt Home-Laufwerk
+def test_ohne_home_kein_klartext_und_keine_dateien(lauf, projekt, heute):
+    lauf(heute)                                   # mit Home-Laufwerk: Klartext und Datei
+    assert datei(projekt, "anna") and state(projekt)["azubis"]["anna"]["key"]
+    einstellungen(lambda s: s["verteilung"].update(home=False))
+    assert lauf(heute).aufrufe == []              # Umstellen ändert nichts an den Keys selbst
+    a = state(projekt)["azubis"]["anna"]
+    assert "key" not in a and a["token"] == kigw.key_token(f"sk-{a['alias']}") and a["maske"].startswith("sk-…")
+    assert datei(projekt, "anna") is None and "sk-" not in open(kigw.STATE).read().replace("sk-…", "")
+    assert state(projekt)["heute"]["aktiv"] is True and state(projekt)["tage"][0] == heute.isoformat()
+
+
+def test_neue_installation_ohne_home(lauf, projekt, heute):
+    einstellungen(lambda s: s["verteilung"].update(home=None))
+    assert kigw.lade_settings()["verteilung"]["home"] is False      # Assistent: Schritt Verteilung nicht erledigt
+    lauf(heute)
+    assert "key" not in state(projekt)["azubis"]["anna"] and datei(projekt, "anna") is None
+    einstellungen(lambda s: s.update(erledigt=s["erledigt"] + ["verteilung"]) or s["verteilung"].update(home=None))
+    assert kigw.lade_settings()["verteilung"]["home"] is True       # bestehende Installation mit Skript
+
+
+def test_im_web_neu_erzeugter_key_wird_uebernommen(lauf, projekt, ldap, heute):
+    lauf(heute)
+    neu = {"token": "f" * 64, "maske": "sk-…wxyz"}
+    kigw.json_schreiben(kigw.WEBDATA, {"neue_keys": {projekt: {"anna": neu, "ben": {"token": "e" * 64}}}})
+    ldap.gruppen["fi23a"]["mitglieder"].discard("ben")
+    api = lauf(heute)
+    a = state(projekt)["azubis"]["anna"]
+    assert a["token"] == "f" * 64 and a["maske"] == "sk-…wxyz" and "key" not in a
+    assert "im Gateway abholen" in datei(projekt, "anna") and "sk-p_ki" not in datei(projekt, "anna")
+    assert api.pfade("/key/block") == [{"key": "e" * 64}]          # ben: neuer Key gleich gesperrt
+    assert lauf(heute).aufrufe == []

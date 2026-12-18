@@ -70,7 +70,8 @@ STANDARD = {
     "datenschutz": {"einzelbuchungen_monate": 0},     # 0 = nicht löschen
     "lehrkraefte": {"aktiv": True, "monatsbudget": 10.00, "rpm": 20, "deckel_monat": 100.00, "nur_gruppe": ""},
     "rollen": {"admin_gruppe": "", "admin_benutzer": [], "abrechnung_gruppe": "", "abrechnung_benutzer": []},
-    "verteilung": {"adresse": "",
+    # home: Keys zusätzlich als Datei ins Home-Laufwerk (Server-Skript nötig); None = ältere Einstellungen
+    "verteilung": {"adresse": "", "home": None,
                    "termine_csv": "/srv/samba/schools/default-school/share/teachers/KI-Termine.csv"},
     "erledigt": [],                       # Schritte des Einrichtungsassistenten
 }
@@ -142,7 +143,29 @@ def migriere(s):
         if alt.get("standardmodell"):
             s["standardmodell"] = "dgpt/" + alt["standardmodell"]
     s["erledigt"] = ["modelle" if e == "deutschlandgpt" else e for e in s["erledigt"]]
+    if s["verteilung"].get("home") is None:     # bis 1.0.0-rc2: Verteilung per Skript war der einzige Weg
+        s["verteilung"]["home"] = "verteilung" in s["erledigt"]
     return s
+
+
+def key_token(key):
+    """So speichert LiteLLM einen Key (SHA-256); Sperren, Ändern und Abfragen gehen auch damit."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def key_maske(key):
+    return f"sk-…{key[-4:]}"
+
+
+def key_eintrag(a, mit_klartext):
+    """Älteren Eintrag (nur Klartext-Key) um Token und Maske ergänzen; Klartext nur behalten, wenn er gebraucht wird
+    (Datei fürs Home-Laufwerk)."""
+    if a.get("key"):
+        a.setdefault("token", key_token(a["key"]))
+        a.setdefault("maske", key_maske(a["key"]))
+        if not mit_klartext:
+            del a["key"]
+    return a
 
 
 def versionsschluessel(v):
@@ -391,7 +414,8 @@ def monatsabrechnung(dienst, monat):
     folgemonat = (monat + dt.timedelta(days=32)).replace(day=1)
     utc = lambda d: dt.datetime.combine(d, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
     zeilen = sql(dienst,
-                 'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), count(*), count(distinct s.api_key), '
+                 'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), count(*), '
+                 'count(distinct coalesce(s.metadata->>\'user_api_key_alias\', s.api_key)), '
                  'coalesce(sum(s.prompt_tokens),0), coalesce(sum(s.completion_tokens),0), coalesce(sum(s.spend),0), '
                  'count(distinct (s."startTime" at time zone \'UTC\' at time zone \'Europe/Berlin\')::date) '
                  'from "LiteLLM_SpendLogs" s left join "LiteLLM_TeamTable" t on t.team_id = s.team_id '

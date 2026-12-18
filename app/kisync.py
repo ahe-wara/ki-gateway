@@ -130,9 +130,30 @@ def key_abgleichen(api, a, soll, rolle):
     """Budget, Modelle und Anfragen/Minute eines bestehenden Keys an die Einstellungen anpassen."""
     diff = {k: v for k, v in soll.items() if a.get(k) != v}
     if diff:
-        api.post("/key/update", {"key": a["key"], **diff})
+        api.post("/key/update", {"key": a["token"], **diff})
         a.update(diff)
         log(f"  {a['alias']}: {', '.join(diff)} angepasst ({rolle})")
+
+
+def neuer_eintrag(alias, key, soll, home):
+    a = {"alias": alias, "token": kigw.key_token(key), "maske": kigw.key_maske(key), "gesperrt": False, **soll}
+    if home:
+        a["key"] = key                            # nur für die Datei im Home-Laufwerk
+    return a
+
+
+def web_key_uebernehmen(api, a, neu, wer):
+    """Im Web neu erzeugten Key übernehmen (die Web-Oberfläche hat den alten schon gesperrt)."""
+    if neu and neu.get("token") and neu["token"] != a.get("token"):
+        a.update(token=neu["token"], maske=neu.get("maske", ""))
+        a.pop("key", None)
+        log(f"  {a['alias']}: Key im Web neu erzeugt ({wer})")
+        if a["gesperrt"]:
+            api.post("/key/block", {"key": a["token"]})
+
+
+def ohne_klartext(api_url):
+    return f"(im Gateway abholen: {api_url[:-3]} → „Mein KI-Zugang“)"
 
 
 def zugangstext(projekt, S, api_url, key, termine, heute):
@@ -196,6 +217,11 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
         st["modelle"] = modelle
 
     soll = {"max_budget": budget, "models": modelle, "rpm_limit": rpm}
+    home = S["verteilung"]["home"]
+    neue = (json.load(open(kigw.WEBDATA)) if os.path.exists(kigw.WEBDATA) else {}).get("neue_keys", {})
+    for sam, a in st["keys"].items():
+        kigw.key_eintrag(a, home)
+        web_key_uebernehmen(api, a, neue.get("lehrkraefte", {}).get(sam), "Lehrkraft")
     for sam in sorted(aktiv):
         a = st["keys"].get(sam)
         if a is None:
@@ -203,17 +229,17 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
             res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"], "budget_duration": "1mo",
                                              "metadata": {"rolle": "lehrkraft"}, **soll})
             if res.get("key"):
-                st["keys"][sam] = {"alias": alias, "key": res["key"], "gesperrt": False, **soll}
+                st["keys"][sam] = neuer_eintrag(alias, res["key"], soll, home)
             log(f"  neuer Lehrkräfte-Key {alias}")
             continue
         if a["gesperrt"]:
-            api.post("/key/unblock", {"key": a["key"]})
+            api.post("/key/unblock", {"key": a["token"]})
             a["gesperrt"] = False
             log(f"  {a['alias']} wieder aktiv - Key freigegeben")
         key_abgleichen(api, a, soll, "Lehrkraft")
     for sam, a in st["keys"].items():
         if sam not in aktiv and not a["gesperrt"]:
-            api.post("/key/block", {"key": a["key"]})
+            api.post("/key/block", {"key": a["token"]})
             a["gesperrt"] = True
             log(f"  {a['alias']} keine aktive Lehrkraft mehr - Key gesperrt")
 
@@ -241,13 +267,13 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
     pdir = ordner(os.path.join(kigw.KEYDIR, "lehrkraefte"))
     soll_dateien = set()
     for sam, a in st["keys"].items():
-        if not a["gesperrt"]:
+        if not a["gesperrt"] and home:
             schreibe(os.path.join(pdir, f"{sam}.txt"), (
                 f"Ihr persönlicher KI-Zugang (Lehrkräfte)\n"
                 f"========================================\n\n"
                 f"API-Adresse (OpenAI-kompatibel): {api_url}\n"
                 f"Modelle:                         {', '.join(modelle) or '-'}\n"
-                f"Key:                             {a['key']}\n\n"
+                f"Key:                             {a.get('key') or ohne_klartext(api_url)}\n\n"
                 f"Gilt an allen Tagen. Monatsbudget: {eur(budget)} Euro, höchstens {rpm} Anfragen pro Minute.\n"
                 f"Abgerechnet wird über das Schulkonto; der Anbieter sieht keinen Namen.\n\n"
                 f"Den Key nicht weitergeben und nicht in Code-Repositories hochladen.\n"))
@@ -346,8 +372,13 @@ def main(argv=None):
     projekte = {n for n in projekte if kigw.NAME_RE.match(n)}     # Name wird Ordnername
     tagesbudget, rpm = float(A["tagesbudget"]), int(A["rpm"])
 
+    home = S["verteilung"]["home"]
+    neue = web.get("neue_keys", {})
     for projekt in sorted(projekte):
         st = state.setdefault(projekt, {"team_id": None, "team_gesperrt": None, "azubis": {}})
+        for sam, a in st["azubis"].items():
+            kigw.key_eintrag(a, home)
+            web_key_uebernehmen(api, a, neue.get(projekt, {}).get(sam), projekt)
         lp = ldap_projekte.get(projekt)
 
         # Freigabe: Terminliste (CSV) und Kalender der Seite „KI-Zugang“.
@@ -368,6 +399,8 @@ def main(argv=None):
         elif deckel["gesperrt"]:
             aktiv, grund = False, deckel["gesperrt"]
         log(f"Projekt {projekt}: {'AKTIV' if aktiv else 'inaktiv'} am {heute} ({grund})")
+        st["heute"] = {"datum": heute.isoformat(), "aktiv": aktiv, "grund": grund}     # für „Mein KI-Zugang“
+        st["tage"] = [t.isoformat() for t in sorted(t for t in termine if t >= heute)[:10]]
 
         mitglieder = {}
         if lp:
@@ -403,16 +436,16 @@ def main(argv=None):
                                                  "budget_duration": "1d",
                                                  "metadata": {"projekt": projekt, "klasse": klasse}, **soll})
                 if res.get("key"):
-                    st["azubis"][sam] = {"alias": alias, "key": res["key"], "gesperrt": False, **soll}
+                    st["azubis"][sam] = neuer_eintrag(alias, res["key"], soll, home)
                 log(f"  neuer Key {alias} (Klasse {klasse})")
             elif a["gesperrt"]:
-                api.post("/key/unblock", {"key": a["key"]})
+                api.post("/key/unblock", {"key": a["token"]})
                 a["gesperrt"] = False
                 log(f"  {a['alias']} wieder in der Gruppe - Key freigegeben")
 
         for sam, a in st["azubis"].items():
             if sam not in mitglieder and not a["gesperrt"]:
-                api.post("/key/block", {"key": a["key"]})
+                api.post("/key/block", {"key": a["token"]})
                 a["gesperrt"] = True
                 log(f"  {a['alias']} nicht mehr in der Gruppe - Key gesperrt")
 
@@ -435,9 +468,9 @@ def main(argv=None):
             pdir = ordner(os.path.join(kigw.KEYDIR, projekt))
             soll_dateien = set()
             for sam, a in st["azubis"].items():
-                if not a["gesperrt"]:
+                if not a["gesperrt"] and home:
                     schreibe(os.path.join(pdir, f"{sam}.txt"),
-                             zugangstext(projekt, S, api_url, a["key"], termine, heute))
+                             zugangstext(projekt, S, api_url, a.get("key") or ohne_klartext(api_url), termine, heute))
                     soll_dateien.add(f"{sam}.txt")
             for f in os.listdir(pdir):
                 if f.endswith(".txt") and f not in soll_dateien:

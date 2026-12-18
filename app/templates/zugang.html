@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% block inhalt %}
+{% if neu %}
+<div class="karte"><h1>Dein neuer Key</h1>
+<p><b>Jetzt kopieren oder herunterladen.</b> Der Key wird nur dieses eine Mal angezeigt und nirgends gespeichert.
+Ein früherer Key funktioniert ab sofort nicht mehr.</p>
+<p><code id="key" style="font-size:1.05rem;padding:.5rem .7rem;display:inline-block">{{ neu }}</code></p>
+<p class="zeile" style="display:flex;gap:.6rem;flex-wrap:wrap">
+<button class="knopf" type="button" onclick="kopieren(this)">Kopieren</button>
+<button class="knopf hell" type="button" onclick="herunterladen()">Als .txt herunterladen</button>
+<a class="knopf hell" href="{{ url_for('mein_zugang') }}">Fertig</a></p>
+<p class="hinweis">Den Key nicht weitergeben und nicht in Code-Repositories hochladen. Verloren? Einfach einen neuen erzeugen.</p>
+<textarea id="dateitext" hidden>{{ dateitext }}</textarea>
+<script>
+function kopieren(b){navigator.clipboard.writeText(document.getElementById('key').textContent).then(function(){b.textContent='Kopiert ✓'})}
+function herunterladen(){var a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([document.getElementById('dateitext').value],{type:'text/plain'}));
+ a.download='KI-Zugang-{{ karte.projekt }}.txt';a.click();URL.revokeObjectURL(a.href)}
+</script></div>
+{% else %}
+<div class="karte"><h1>Mein KI-Zugang</h1>
+{% if not karten %}<p>{% if session.lehrkraft %}Für Ihr Konto gibt es noch keinen Lehrkräfte-Key. Er entsteht wenige Minuten
+nach der Freigabe durch die IT.{% else %}Du bist noch in keinem KI-Projekt. Deine Lehrkraft trägt dich oder deine Klasse in ein
+Projekt ein; wenige Minuten danach erscheint dein Zugang hier.{% endif %}</p>
+{% else %}<p class="hinweis">Jeder Zugang hat einen eigenen Key. Er gilt nur an den freigegebenen Tagen und nur bis zum Tagesbudget.</p>{% endif %}
+</div>
+{% for k in karten %}
+<div class="karte"><h2>{% if k.lehrkraft %}Lehrkräfte-Zugang{% else %}Projekt {{ k.projekt }}{% endif %}
+ {% if k.frei %}<span class="status an">heute freigegeben</span>{% elif k.frei == false %}<span class="status aus">heute gesperrt</span>{% endif %}</h2>
+{% if k.grund and not k.frei %}<p class="hinweis">{{ k.grund }}</p>{% endif %}
+{% if not k.lehrkraft %}<div class="feld"><label>Freigegebene Tage</label><span>{% for t in k.tage %}{{ t.strftime('%d.%m.') }}{% if not loop.last %}, {% endif %}{% else %}keine weiteren{% endfor %}</span></div>{% endif %}
+{% if k.budget %}<div class="feld"><label>{% if k.lehrkraft %}Budget diesen Monat{% else %}Budget heute{% endif %}</label><span>
+{% set anteil = ((k.spend or 0) / k.budget * 100) if k.budget else 0 %}
+<span class="balken"><span class="{{ 'voll' if anteil >= 100 else 'knapp' if anteil >= 75 else '' }}" style="width:{{ [anteil, 100]|min|round(0) }}%"></span></span>
+{{ '%.2f'|format(k.spend or 0) }} von {{ '%.2f'|format(k.budget) }} € verbraucht</span></div>{% endif %}
+<div class="feld"><label>API-Adresse</label><code>{{ api }}</code></div>
+<div class="feld"><label>Modell</label><span><code>{{ k.modelle[0] if k.modelle else 'schul-modell' }}</code>{% if k.modelle[1:] %} <span class="hinweis">(auch: {{ k.modelle[1:]|join(', ') }})</span>{% endif %}</span></div>
+<div class="feld"><label>Key</label><span>{% if k.abgeholt %}<code>{{ k.maske }}</code>{% else %}<span class="hinweis">noch nicht angezeigt</span>{% endif %}</span></div>
+<form method="post" action="{{ url_for('key_erzeugen') }}" style="margin-top:.8rem"
+ {% if k.abgeholt %}onsubmit="return confirm('Neuen Key erzeugen? Der bisherige Key funktioniert danach sofort nicht mehr.')"{% endif %}>
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="projekt" value="{{ k.projekt }}">
+<button class="knopf">{% if k.abgeholt %}Neuen Key erzeugen{% else %}Key anzeigen{% endif %}</button></form>
+</div>
+{% endfor %}
+{% if karten %}
+<div class="karte"><h2>So nutzt du den Key</h2>
+<p class="hinweis">Jedes Werkzeug, das die OpenAI-API spricht. <code>DEIN_KEY</code> durch den Key ersetzen.</p>
+<h3>Kommandozeile (curl)</h3>
+<pre class="log">curl {{ api }}/chat/completions \
+  -H "Authorization: Bearer DEIN_KEY" -H "Content-Type: application/json" \
+  -d '{"model": "schul-modell", "messages": [{"role": "user", "content": "Hallo!"}]}'</pre>
+<h3>Python</h3>
+<pre class="log">from openai import OpenAI      # pip install openai
+client = OpenAI(base_url="{{ api }}", api_key="DEIN_KEY")
+antwort = client.chat.completions.create(model="schul-modell",
+                                         messages=[{"role": "user", "content": "Hallo!"}])
+print(antwort.choices[0].message.content)</pre>
+<h3>VS Code (z. B. Continue, Cline) und OpenClaw</h3>
+<p>Anbieter „OpenAI-kompatibel“ wählen, Basis-Adresse <code>{{ api }}</code>, Key eintragen, Modell <code>schul-modell</code>.</p>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

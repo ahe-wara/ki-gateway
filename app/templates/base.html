@@ -47,7 +47,8 @@
 </style></head><body>
 <header><a class="marke" href="{{ url_for('start') if session.user and S.einrichtung_fertig else '#' }}">{% if S.schule.logo %}<img src="{{ S.schule.logo }}" alt="{{ S.schule.name }}">{% elif S.schule.name %}<b>{{ S.schule.name }}</b>{% endif %}<span>KI-Gateway</span></a>
 {% if session.user %}<span class="wer">
-{% if S.einrichtung_fertig %}{% if session.lehrkraft %}<a href="{{ url_for('start') }}">Meine Projekte</a> · {% endif %}
+{% if S.einrichtung_fertig %}{% if session.nur_zugang %}<a href="{{ url_for('mein_zugang') }}">Mein KI-Zugang</a> · {% endif %}
+{% if session.lehrkraft %}<a href="{{ url_for('start') }}">Meine Projekte</a> · <a href="{{ url_for('mein_zugang') }}">Mein KI-Zugang</a> · {% endif %}
 {% if session.abrechnung or session.admin %}<a href="{{ url_for('abrechnung') }}">Abrechnung</a> · {% endif %}
 {% if session.admin %}<a href="{{ url_for('einstellungen') }}">Einstellungen</a> · <a href="{{ url_for('system') }}">System</a> · {% endif %}{% endif %}
 {{ session.name }} · <a href="{{ url_for('logout') }}">Abmelden</a></span>{% endif %}</header>
