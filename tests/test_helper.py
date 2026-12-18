@@ -197,7 +197,12 @@ def datenbank(umgebung, monkeypatch):
     monkeypatch.setattr(helper.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": 0})())
     monkeypatch.setattr(helper.grp, "getgrnam", lambda n: type("G", (), {"gr_gid": 0})())
     monkeypatch.setattr(kigw, "monatsabrechnung", lambda dienst, monat: [{"projekt": f"p_ki_{monat:%m}", "kosten": 1.0}])
-    return befehle
+    import time
+    monkeypatch.setenv("TZ", "Europe/Berlin")        # Zeitzone des Gateways, auch auf Testrechnern mit UTC
+    time.tzset()
+    yield befehle
+    monkeypatch.undo()
+    time.tzset()
 
 
 def test_loeschfrist_aus(datenbank):
