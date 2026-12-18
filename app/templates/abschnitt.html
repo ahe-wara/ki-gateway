@@ -1,0 +1,180 @@
+{% extends "base.html" %}{% block inhalt %}
+{% set L = S.ldap %}{% set H = S.https %}{% set A = S.azubis %}{% set LK = S.lehrkraefte %}{% set R = S.rollen %}{% set V = S.verteilung %}
+<h1 style="margin-bottom:.6rem">{% if setup %}Einrichtung{% else %}Einstellungen{% endif %}</h1>
+<nav class="reiter">{% for s, t in schritte %}<a href="{{ url_for('abschnitt', schritt=s) }}" class="{% if s == schritt %}aktiv{% endif %}{% if setup and s in S.erledigt %} ok{% endif %}">{% if setup %}{{ loop.index }}. {% endif %}{{ t }}</a>{% endfor %}</nav>
+{% if setup %}{% set namen = schritte|map('first')|list %}{% set nr = namen.index(schritt) %}{% set naechster = namen[nr + 1] if nr + 1 < namen|length else none %}
+<p class="hinweis" style="margin-top:0">Schritt {{ nr + 1 }} von {{ namen|length }} –
+{% if schritt in pflicht %}<b>Pflicht</b>{% else %}freiwillig: die Voreinstellungen passen für den Anfang, später unter „Einstellungen“ änderbar{% endif %}.</p>{% endif %}
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+
+{% if schritt == 'linuxmuster' %}
+<div class="karte"><h2>Verbindung zu linuxmuster (LDAPS)</h2>
+<p class="hinweis">Das Gateway liest Lehrkräfte, Azubis und Projekte verschlüsselt über LDAPS (Port 636).
+Als Lese-Benutzer eignet sich <code>global-binduser</code>; das Passwort steht auf dem Server in
+<code>/etc/linuxmuster/.secret/global-binduser</code>.</p>
+<form method="post">{{ csrf() }}
+<div class="feld"><label>Server-Adresse</label><input type="text" name="server" value="{{ z.server or L.server }}" placeholder="10.0.0.1" required></div>
+<div class="feld"><label>Port</label><input type="number" name="port" value="{{ z.port or L.port }}"></div>
+{% if z.zert %}
+<h3>Zertifikat des Servers</h3>
+<div class="feld"><label>Ausgestellt für</label><span>{{ z.zert.subject }}</span></div>
+<div class="feld"><label>Aussteller</label><span>{{ z.zert.issuer }}</span></div>
+<div class="feld"><label>Gültig bis</label><span>{{ z.zert.bis }}</span></div>
+<div class="feld"><label>SHA-256-Fingerabdruck</label><span class="fp">{{ z.zert.fingerprint_anzeige }}</span></div>
+<p class="hinweis">Vergleichen Sie den Fingerabdruck auf dem linuxmuster-Server:<br>
+<code>openssl x509 -in /etc/linuxmuster/ssl/server.cert.pem -noout -fingerprint -sha256</code></p>
+<input type="hidden" name="fingerprint" value="{{ z.zert.fingerprint }}">
+<p><label><input type="checkbox" name="bestaetigt" value="1"> Der Fingerabdruck stimmt überein.</label></p>
+{% elif L.fingerprint %}
+<div class="feld"><label>Bestätigter Fingerabdruck</label><span class="fp">{{ L.fingerprint[:16] }}…</span></div>
+<input type="hidden" name="fingerprint" value="{{ L.fingerprint }}"><input type="hidden" name="bestaetigt" value="1">
+{% endif %}
+<p><button class="knopf hell" name="aktion" value="zertifikat">Zertifikat holen</button></p>
+{% if z.zert or L.fingerprint %}
+<h3>Lese-Benutzer</h3>
+<div class="feld"><label>Basis-DN</label><input type="text" name="basedn" value="{{ z.basedn or L.basedn }}" placeholder="wird automatisch ermittelt"></div>
+<div class="feld"><label>Benutzer (DN)</label><input type="text" name="binddn" value="{{ z.binddn or L.binddn }}"></div>
+<div class="feld"><label>Passwort</label><input type="password" name="passwort" autocomplete="new-password" placeholder="{% if pw_gesetzt %}gespeichert - leer lassen = unverändert{% endif %}"></div>
+<p><button class="knopf" name="aktion" value="speichern">Verbindung testen und speichern</button></p>
+{% endif %}</form></div>
+
+{% elif schritt == 'modelle' %}
+<div class="karte"><h2>Anbieter</h2>
+<p class="hinweis">Keys werden nur auf dem Gateway gespeichert (nur root lesbar) und nie wieder angezeigt.
+Kosten: Meldet ein Anbieter pro Anfrage die Kosten in Euro (DeutschlandGPT), übernimmt das Gateway diesen Betrag.
+Sonst tragen Sie unten pro Modell Preise in Euro ein, damit Budgets und Deckel stimmen.</p>
+{% if S.anbieter %}<table class="liste"><tr><th>Anbieter</th><th>Art</th><th>Adresse</th><th>Key</th><th>Kosten</th><th>Datenschutz</th><th></th></tr>
+{% for a in S.anbieter %}<tr><td><b>{{ a.name }}</b></td><td>{{ arten[a.art] }}</td><td><code>{{ a.api_base }}</code></td>
+<td>{{ '✓' if a.key_gesetzt else '–' }}</td><td>{{ 'meldet Euro' if a.kosten_vom_anbieter else 'eigene Preise' }}</td>
+<td>{{ '✓ geprüft' if a.avv else '–' }}</td>
+<td><a href="{{ url_for('abschnitt', schritt='modelle', anbieter=a.id) }}">Bearbeiten</a></td></tr>{% endfor %}</table>
+{% else %}<p>Noch kein Anbieter eingetragen.</p>{% endif %}
+<form method="post" class="zeile" style="margin-top:1rem">{{ csrf() }}
+<select name="vorlage">{% for k, v in vorlagen.items() %}<option value="{{ k }}">{{ v.name }}</option>{% endfor %}</select>
+<button class="knopf hell" name="aktion" value="hinzufuegen">Anbieter hinzufügen</button></form></div>
+
+{% for a in S.anbieter if a.id == z.bearbeiten %}
+<div class="karte" id="bearbeiten"><h2>{{ a.name }} bearbeiten</h2>
+<form method="post" autocomplete="off">{{ csrf() }}<input type="hidden" name="anbieter" value="{{ a.id }}">
+<div class="feld"><label>Name</label><input type="text" name="name" value="{{ a.name }}"></div>
+<div class="feld"><label>Art</label><span>{{ arten[a.art] }}</span></div>
+<div class="feld"><label>API-Adresse</label><input type="text" name="api_base" value="{{ a.api_base }}"></div>
+{% if a.art == 'azure' %}<div class="feld"><label>API-Version</label><input type="text" name="api_version" value="{{ a.api_version }}"></div>{% endif %}
+<div class="feld"><label>API-Key</label><input type="password" name="key" autocomplete="new-password" placeholder="{% if a.key_gesetzt %}gespeichert - nur zum Ändern eintragen{% else %}Key einfügen (lokaler Server: leer lassen){% endif %}"></div>
+<div class="feld"><label>Modelle von Hand</label><input type="text" name="von_hand" value="{{ a.von_hand|join(', ') }}" placeholder="nur nötig, wenn der Anbieter keine Liste liefert (Azure: Deployment-Namen)"></div>
+<p><label><input type="checkbox" name="kosten_vom_anbieter" value="1" {% if a.kosten_vom_anbieter %}checked{% endif %}> Der Anbieter meldet pro Anfrage die Kosten in Euro (<code>usage.cost</code>, z. B. DeutschlandGPT)</label><br>
+<label><input type="checkbox" name="avv" value="1" {% if a.avv %}checked{% endif %}> Auftragsverarbeitung/Datenschutz für diesen Anbieter ist geprüft (Voraussetzung für die Freigabe)</label></p>
+<p><button class="knopf" name="aktion" value="anbieter_speichern">Testen und speichern</button>
+<button class="knopf hell" name="aktion" value="anbieter_entfernen" onclick="return confirm('{{ a.name }} mit Key und Modellen entfernen?')">Anbieter entfernen</button></p>
+</form></div>{% endfor %}
+
+{% if S.anbieter %}<div class="karte"><h2>Modelle freigeben</h2>
+<form method="post">{{ csrf() }}
+<table class="modelle"><tr><th>Modell</th><th>Azubis</th><th>Lehrkräfte</th><th>€/1 Mio. Ein</th><th>€/1 Mio. Aus</th><th>Standard</th><th>Ausweich</th></tr>
+{% macro zeile(a, m) %}{% set k = a.id ~ '|' ~ m %}{% set x = frei.get(k, {}) %}<tr><td><code>{{ m }}</code></td>
+<td class="m"><input type="checkbox" name="az|{{ k }}" value="1" {% if x.azubis %}checked{% endif %}></td>
+<td class="m"><input type="checkbox" name="lk|{{ k }}" value="1" {% if x.lehrkraefte %}checked{% endif %}></td>
+{% if a.kosten_vom_anbieter %}<td colspan="2" class="hinweis">meldet der Anbieter</td>{% else %}
+<td><input type="text" name="pe|{{ k }}" value="{{ x.preis_ein|preis }}" size="5"></td>
+<td><input type="text" name="pa|{{ k }}" value="{{ x.preis_aus|preis }}" size="5"></td>{% endif %}
+<td class="m"><input type="radio" name="standard" value="{{ a.id }}/{{ m }}" {% if S.standardmodell == a.id ~ '/' ~ m %}checked{% endif %}></td>
+<td class="m"><input type="radio" name="ausweich" value="{{ a.id }}/{{ m }}" {% if S.ausweichmodell == a.id ~ '/' ~ m %}checked{% endif %}></td></tr>{% endmacro %}
+{% for a in S.anbieter %}{% set alle = (a.verfuegbar + a.von_hand)|unique|sort %}
+<tr><th colspan="7" style="padding-top:1rem">{{ a.name }}{% if not a.avv %} <span class="hinweis">(Datenschutz noch nicht bestätigt)</span>{% endif %}</th></tr>
+{% for m in alle if (a.id ~ '|' ~ m) in frei %}{{ zeile(a, m) }}{% endfor %}
+{% set rest = alle|reject('in', frei_von[a.id])|list %}
+{% if rest %}<tr><td colspan="7"><details><summary>{{ rest|length }} weitere Modelle von {{ a.name }}</summary><table class="modelle">
+{% for m in rest %}{{ zeile(a, m) }}{% endfor %}</table></details></td></tr>{% endif %}
+{% endfor %}
+<tr><td colspan="6"></td><td class="m"><label><input type="radio" name="ausweich" value="" {% if not S.ausweichmodell %}checked{% endif %}> keins</label></td></tr>
+</table>
+<p class="hinweis">„schul-modell“ ist ein fester Name, der auf das Standardmodell zeigt. So bleiben die Einstellungen der Azubis gleich, wenn Sie Anbieter oder Modell wechseln.
+Das Ausweichmodell antwortet, wenn das Standardmodell ausfällt. Das Denken (Reasoning) der Modelle bleibt eingeschaltet.
+Bei eigenen Preisen: Euro pro 1 Mio. Tokens laut Preisliste des Anbieters (Dollarpreise umrechnen).</p>
+<p><button class="knopf" name="aktion" value="speichern">Auswahl speichern</button>
+{% if S.standardmodell %}<button class="knopf hell" name="aktion" value="test">Testanfrage senden</button>{% endif %}</p>
+</form></div>{% endif %}
+
+{% elif schritt == 'https' %}
+<div class="karte"><h2>HTTPS</h2>
+<p class="hinweis">Web-Oberfläche und API laufen nur verschlüsselt. Die Keys der Azubis zeigen auf <code>https://HOSTNAME/v1</code>.
+Der Hostname muss im Schulnetz auflösbar sein (DNS-Eintrag auf dem linuxmuster-Server). Ohne Hostname gilt die IP-Adresse.</p>
+<form method="post" enctype="multipart/form-data">{{ csrf() }}
+<div class="feld"><label>Hostname</label><input type="text" name="hostname" value="{{ H.hostname }}" placeholder="ki.schule.lan oder {{ ips[0] if ips else '' }}"></div>
+<div class="feld"><label>Zertifikat</label><div>
+<label><input type="radio" name="modus" value="intern" {% if H.modus == 'intern' %}checked{% endif %}> selbst signiert (eigene Zertifizierungsstelle des Gateways)</label><br>
+<label><input type="radio" name="modus" value="letsencrypt" {% if H.modus == 'letsencrypt' %}checked{% endif %}> Let's Encrypt (nur mit öffentlichem DNS-Namen und Port 80/443 aus dem Internet)</label><br>
+<label><input type="radio" name="modus" value="eigen" {% if H.modus == 'eigen' %}checked{% endif %}> eigenes Zertifikat hochladen</label><br>
+<label><input type="radio" name="modus" value="proxy" {% if H.modus == 'proxy' %}checked{% endif %}> hinter einem Reverse Proxy (z. B. OPNsense mit HAProxy), der das Zertifikat bereitstellt</label></div></div>
+<div class="feld"><label>Adresse(n) des Reverse Proxy</label><input type="text" name="proxy_ips" value="{{ H.proxy_ips }}" placeholder="z. B. 10.0.0.254"></div>
+<div class="feld"><label>E-Mail (Let's Encrypt)</label><input type="email" name="email" value="{{ H.email }}"></div>
+<div class="feld"><label>Zertifikat (PEM, mit Kette)</label><input type="file" name="cert" accept=".pem,.crt,.cer"></div>
+<div class="feld"><label>Privater Schlüssel (PEM)</label><input type="file" name="key" accept=".pem,.key"></div>
+<p><button class="knopf">Übernehmen</button></p></form>
+<p class="hinweis">Reverse Proxy: Hostname = Name, den die Azubis aufrufen (z. B. ki.schule.de, zeigt im Schul-DNS auf die OPNsense).
+HAProxy leitet per HTTPS an dieses Gateway weiter (Port 443, Prüfung des Gateway-Zertifikats aus oder CA-Zertifikat unten hinterlegen),
+mit „X-Forwarded-For“ und <code>timeout server</code> von mindestens 300 Sekunden (denkende Modelle brauchen Zeit).</p>
+{% if ca_vorhanden %}<p class="hinweis">Selbst signiert: Damit Browser und Programme der Azubis nicht warnen, das
+<a href="{{ url_for('zertifikat') }}">CA-Zertifikat des Gateways</a> auf den Schulrechnern als vertrauenswürdig verteilen.</p>{% endif %}</div>
+
+{% elif schritt == 'budgets' %}
+<form method="post">{{ csrf() }}
+<div class="karte"><h2>Azubis (Projekte)</h2>
+<div class="feld"><label>Projekt-Präfix</label><input type="text" name="praefix" value="{{ A.praefix }}"></div>
+<div class="feld"><label>Laufzeit ohne Zahl im Namen</label><span><input type="number" name="standard_tage" value="{{ A.standard_tage }}" min="1"> Tag(e) ab Anlage</span></div>
+<div class="feld"><label>Höchste Laufzeit</label><span><input type="number" name="max_tage" value="{{ A.max_tage }}" min="1"> Tage (z. B. <code>{{ A.praefix }}hausmesse-3</code>)</span></div>
+<div class="feld"><label>Tagesbudget pro Azubi</label><span><input type="text" name="tagesbudget" value="{{ A.tagesbudget|euro }}" size="6"> €</span></div>
+<div class="feld"><label>Anfragen pro Minute</label><input type="number" name="rpm" value="{{ A.rpm }}" min="1"></div>
+<div class="feld"><label>Erhöhung durch Lehrkraft</label><span>in Schritten von <input type="text" name="schritt" value="{{ A.schritt|euro }}" size="5"> € bis höchstens <input type="text" name="max_tagesbudget" value="{{ A.max_tagesbudget|euro }}" size="5"> € (nur für den Tag)</span></div>
+</div>
+<div class="karte"><h2>Schul-Deckel (alle Azubis zusammen)</h2>
+<div class="feld"><label>pro Tag</label><span><input type="text" name="deckel_tag" value="{{ S.deckel.tag|euro }}" size="7"> € (0 = kein Deckel)</span></div>
+<div class="feld"><label>pro Woche</label><span><input type="text" name="deckel_woche" value="{{ S.deckel.woche|euro }}" size="7"> €</span></div>
+<p class="hinweis">Ist ein Deckel erreicht, sind alle Projekte bis zum nächsten Tag bzw. Montag gesperrt.</p></div>
+<div class="karte"><h2>Lehrkräfte</h2>
+<p><label><input type="checkbox" name="lk_aktiv" value="1" {% if LK.aktiv %}checked{% endif %}> Jede aktive Lehrkraft bekommt einen eigenen Key (Datei <code>KI-Zugang-lehrkraefte.txt</code> im Home)</label></p>
+<div class="feld"><label>Monatsbudget pro Lehrkraft</label><span><input type="text" name="lk_budget" value="{{ LK.monatsbudget|euro }}" size="6"> €</span></div>
+<div class="feld"><label>Anfragen pro Minute</label><input type="number" name="lk_rpm" value="{{ LK.rpm }}"></div>
+<div class="feld"><label>Monatsdeckel alle Lehrkräfte</label><span><input type="text" name="lk_deckel" value="{{ LK.deckel_monat|euro }}" size="7"> € (zählt nicht zum Schul-Deckel)</span></div>
+<div class="feld"><label>Nur Mitglieder der Gruppe</label><input type="text" name="nur_gruppe" value="{{ LK.nur_gruppe }}" placeholder="leer = alle Lehrkräfte"></div>
+</div>
+<p><button class="knopf">Speichern</button></p></form>
+
+{% elif schritt == 'rollen' %}
+<div class="karte"><h2>Rollen</h2>
+<p class="hinweis">Lehrkräfte (Rolle <code>teacher</code> in linuxmuster) sehen ihre eigenen KI-Projekte. Zusätzlich:</p>
+<form method="post">{{ csrf() }}
+<div class="feld"><label>Admins: Gruppe</label><input type="text" name="admin_gruppe" value="{{ R.admin_gruppe }}" placeholder="z. B. ki-admins"></div>
+<div class="feld"><label>Admins: Benutzer</label><input type="text" name="admin_benutzer" value="{{ R.admin_benutzer|join(', ') }}" placeholder="kommagetrennt"></div>
+<div class="feld"><label>Abrechnung: Gruppe</label><input type="text" name="abrechnung_gruppe" value="{{ R.abrechnung_gruppe }}"></div>
+<div class="feld"><label>Abrechnung: Benutzer</label><input type="text" name="abrechnung_benutzer" value="{{ R.abrechnung_benutzer|join(', ') }}" placeholder="z. B. Schulleitung, Verwaltung"></div>
+<p class="hinweis">Admins sehen Einstellungen, System und Abrechnung. Abrechnung-Konten dürfen sich auch ohne Lehrerrolle anmelden.</p>
+<h3>Darstellung</h3>
+<div class="feld"><label>Schulname</label><input type="text" name="schulname" value="{{ S.schule.name }}"></div>
+<div class="feld"><label>Logo (https-Adresse)</label><input type="text" name="logo" value="{{ S.schule.logo }}"></div>
+<p><button class="knopf">Speichern</button></p></form></div>
+
+{% elif schritt == 'verteilung' %}
+<div class="karte"><h2>Zugangsdateien in die Home-Laufwerke</h2>
+<p class="hinweis">Der linuxmuster-Server holt alle 5 Minuten die Zugangsdateien vom Gateway ab und legt sie als
+<code>KI-Zugang-&lt;projekt&gt;.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
+Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und die Terminliste ablegen.</p>
+<form method="post">{{ csrf() }}
+<div class="feld"><label>Adresse des Gateways für den Server</label><input type="text" name="adresse" value="{{ V.adresse or (ips[-1] if ips else '') }}"></div>
+<div class="feld"><label>Terminliste auf dem Server</label><input type="text" name="termine_csv" value="{{ V.termine_csv }}"></div>
+<p><button class="knopf">Speichern</button></p></form>
+{% if V.adresse %}<h3>Einrichten auf dem linuxmuster-Server</h3>
+<ol><li><a class="knopf klein" href="{{ url_for('server_skript') }}">ki-gateway-server.sh herunterladen</a></li>
+<li>auf den Server kopieren, z. B. <code>scp ki-gateway-server.sh root@SERVER:</code></li>
+<li>dort als root ausführen: <code>bash ki-gateway-server.sh</code> (einmalig; legt einen cron-Eintrag an)</li></ol>
+<p class="hinweis">Das Skript enthält die SSH-Schlüssel für das Abholen. Nach dem Ausführen auf dem Server löschen.</p>{% endif %}
+<p>Letzte Abholung durch den Server: <b>{{ letzter_abruf.strftime('%d.%m.%Y %H:%M') if letzter_abruf else 'noch keine' }}</b></p></div>
+{% if setup %}<div class="karte"><h2>Einrichtung abschließen</h2>
+{% if offen %}<p>Noch offen: {% for s, t in schritte if s in offen %}{{ t }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+{% else %}<p>Danach ist der Einrichtungscode verbraucht; Anmeldung nur noch mit linuxmuster-Konten (Admins laut „Rollen“).</p>
+<form method="post" action="{{ url_for('fertigstellen') }}">{{ csrf() }}<button class="knopf">Einrichtung abschließen</button></form>{% endif %}</div>{% endif %}
+{% endif %}
+{% if setup and naechster %}<p style="margin-top:1rem">
+{% if schritt not in pflicht %}<a class="knopf hell" href="{{ url_for('abschnitt', schritt=naechster) }}">Überspringen (Voreinstellungen behalten) →</a>
+{% elif schritt in S.erledigt %}<a class="knopf hell" href="{{ url_for('abschnitt', schritt=naechster) }}">Weiter →</a>{% endif %}</p>{% endif %}
+{% endblock %}

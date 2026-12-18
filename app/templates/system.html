@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block inhalt %}
+<div class="karte"><h1>System</h1>
+<div class="feld"><label>KI-Gateway</label><b>Version {{ version }}</b></div>
+<div class="feld"><label>LiteLLM</label><span>{{ lite }}</span></div>
+<div class="feld"><label>Letzter Abgleich (kisync)</label><span>{{ kisync.ExecMainExitTimestamp or '-' }} ({{ kisync.Result }})</span></div>
+{% for d, s in dienste.items() %}<div class="feld"><label>{{ d }}</label><span class="status {{ 'an' if s == 'active' else 'aus' }}">{{ s }}</span></div>{% endfor %}
+</div>
+<div class="karte"><h2>Update installieren</h2>
+<p class="hinweis">Vorher wird automatisch gesichert (Datenbank-Dump und Zustand). Klappt das Update nicht, ist die vorige Version sofort wieder aktiv.</p>
+<form method="post" action="{{ url_for('system_update') }}" enctype="multipart/form-data" class="zeile"
+ onsubmit="return confirm('Update jetzt installieren? Die Seite ist dabei kurz nicht erreichbar.')">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="file" name="paket" accept=".tar.gz,.gz" required>
+<label><input type="checkbox" name="aelter" value="1"> auch eine ältere oder gleiche Version installieren (zurückgehen)</label>
+<button class="knopf">Update installieren</button></form>
+<p class="hinweis">Pakete nur von der Release-Seite des Projekts verwenden. Die SHA-256-Prüfsumme des Pakets steht im Protokoll des Updates;
+sie muss mit der Datei <code>.sha256</code> des Releases übereinstimmen. Die LiteLLM-Version ist fest im Paket hinterlegt.</p></div>
+<div class="karte"><h2>Sicherungen</h2>
+<form method="post" action="{{ url_for('system_sicherung') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="knopf hell">Sicherung jetzt erstellen</button></form>
+{% if sicherungen %}<table class="liste" style="margin-top:1rem"><tr><th>Datei</th><th>Größe</th><th></th></tr>
+{% for b in sicherungen %}<tr><td>{{ b.zeit.strftime('%d.%m.%Y %H:%M') }} <span class="hinweis">{{ b.name }}</span></td><td>{{ b.kb }} KB</td>
+<td><a href="{{ url_for('sicherung_laden', name=b.name) }}">Herunterladen</a></td></tr>{% endfor %}</table>{% endif %}
+<p class="hinweis">Eine Sicherung enthält alle Keys und Geheimnisse: vertraulich aufbewahren. Zurückspielen auf dem Gateway:
+<code>sudo ki-gateway restore DATEI</code>. Es bleiben die letzten 10 Sicherungen.</p></div>
+{% endblock %}

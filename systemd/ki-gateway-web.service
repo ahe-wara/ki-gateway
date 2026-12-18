@@ -1,0 +1,20 @@
+[Unit]
+Description=KI-Gateway Web-Oberfläche (hinter Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kiweb
+Group=kiweb
+SupplementaryGroups=kigw
+ExecStart=/usr/bin/python3 /opt/ki-gateway/current/app/web.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ki-gateway/web /var/lib/ki-gateway/auftraege /var/log/ki-gateway
+
+[Install]
+WantedBy=multi-user.target

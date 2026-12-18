@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block inhalt %}
+<div class="karte"><h1>Abrechnung {{ monatsname }}</h1>
+<form class="zeile" method="get">
+<a href="{{ url_for('abrechnung', monat=vor.strftime('%Y-%m')) }}">← {{ vor.strftime('%m/%Y') }}</a>
+<input type="month" name="monat" value="{{ monat.strftime('%Y-%m') }}">
+<button class="knopf hell klein">Anzeigen</button>
+{% if nach %}<a href="{{ url_for('abrechnung', monat=nach.strftime('%Y-%m')) }}">{{ nach.strftime('%m/%Y') }} →</a>{% endif %}
+<a class="knopf klein" style="margin-left:auto" href="{{ url_for('abrechnung_csv', monat=monat.strftime('%Y-%m')) }}">CSV für Excel</a>
+</form>
+<div class="deckel" style="margin:1.3rem 0 .4rem">
+<div>Kosten im Monat<br><b style="font-size:1.8rem;color:var(--magenta-d)">{{ summe|euro_genau }} €</b></div>
+<div>Anfragen<br><b style="font-size:1.8rem;color:#000">{{ anfragen }}</b></div>
+<div>Projekte mit Nutzung<br><b style="font-size:1.8rem;color:#000">{{ projekte|length }}</b></div>
+</div></div>
+<div class="karte"><h2>Nach Projekt</h2>
+{% if projekte %}<table class="liste"><tr><th>Projekt</th><th>Lehrkraft</th><th>Klassen</th>
+<th style="text-align:right">Personen</th><th style="text-align:right">Tage</th><th style="text-align:right">Anfragen</th><th style="text-align:right">Kosten</th></tr>
+{% for p in projekte %}<tr><td><b>{{ p.projekt }}</b></td><td>{{ p.lehrkraefte or '–' }}</td><td>{{ p.klassen or '–' }}</td>
+<td style="text-align:right">{{ p.azubis }}</td><td style="text-align:right">{{ p.tage }}</td><td style="text-align:right">{{ p.anfragen }}</td>
+<td style="text-align:right;white-space:nowrap"><b>{{ p.kosten|euro_genau }} €</b></td></tr>{% endfor %}
+<tr><td colspan="5"><b>Summe</b></td><td style="text-align:right"><b>{{ anfragen }}</b></td><td style="text-align:right;white-space:nowrap"><b>{{ summe|euro_genau }} €</b></td></tr>
+</table>{% else %}<p>In diesem Monat gab es keine Nutzung.</p>{% endif %}
+<p class="hinweis">Personen = Anzahl Keys mit mindestens einer Anfrage (Azubis bzw. Lehrkräfte), Tage = Tage mit Nutzung. Keine Schülernamen.
+Die Kosten sind die Beträge, die der Anbieter pro Anfrage meldet, oder nach den eingetragenen Euro-Preisen berechnet; Beträge unter 1 € mit vier Nachkommastellen.</p></div>
+{% endblock %}

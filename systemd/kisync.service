@@ -1,0 +1,18 @@
+[Unit]
+Description=KI-Gateway Abgleich linuxmuster -> LiteLLM (kisync)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=kisync
+Group=kisync
+SupplementaryGroups=kigw
+RuntimeDirectory=kisync
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 /opt/ki-gateway/current/app/kisync.py
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ki-gateway/state /srv/kisync/keys

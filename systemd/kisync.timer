@@ -1,0 +1,10 @@
+[Unit]
+Description=KI-Gateway Abgleich jede Minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,356 @@
+"""Gemeinsame Bausteine für KI-Gateway: Pfade, Einstellungen, Geheimnisse, LDAPS, Datenbank, Aufträge.
+
+Rollen der Dienste:
+  kiweb   - Web-Oberfläche (schreibt settings.json, web.json, legt Aufträge ab)
+  kisync  - Abgleich linuxmuster -> LiteLLM (schreibt state/)
+  root    - ki-gateway-jobs.service (helper.py): Geheimnisse, LiteLLM, Caddy, Update, Sicherung
+"""
+import copy
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import time
+
+BASIS = "/var/lib/ki-gateway"
+WEBDIR = f"{BASIS}/web"                  # gehört kiweb: alles, was die Web-Oberfläche schreibt
+SETTINGS = f"{WEBDIR}/settings.json"
+WEBDATA = f"{WEBDIR}/web.json"           # Termine und Budget-Erhöhungen (Seite „KI-Zugang“)
+STATEDIR = f"{BASIS}/state"              # von kisync geschrieben
+STATE = f"{STATEDIR}/state.json"
+LEHRKRAEFTE = f"{STATEDIR}/lehrkraefte.json"
+DECKEL = f"{STATEDIR}/deckel.json"
+SALTFILE = f"{STATEDIR}/salt"
+AUFTRAEGE = f"{BASIS}/auftraege"         # gehört kiweb (ein Ordner = ein Mount, damit rename klappt)
+JOBS = f"{AUFTRAEGE}/jobs"               # Aufträge an den Root-Dienst (Path-Unit)
+JOBS_NEU = f"{AUFTRAEGE}/neu"            # hier entstehen Aufträge, bevor sie nach jobs/ wandern
+UPLOADS = f"{AUFTRAEGE}/uploads"         # hochgeladene Update-Pakete
+RESULTS = f"{BASIS}/results"             # Antworten des Root-Dienstes
+BACKUPS = f"{BASIS}/backups"
+PUBLIC = f"{BASIS}/public"               # CA-Zertifikat zum Herunterladen
+SETUPCODE = f"{WEBDIR}/setup-code.sha256"
+SECRETS = "/etc/ki-gateway/secrets"      # je Dienst ein Ordner, Dateien 600
+KEYDIR = "/srv/kisync/keys"              # Zugangsdateien zum Abholen durch den Schulserver
+TERMINEDIR = "/srv/kisync/termine"       # KI-Termine.csv vom Schulserver
+LITELLM_URL = "http://127.0.0.1:4000"
+APPDIR = os.path.dirname(os.path.abspath(__file__))
+RELEASE = os.path.dirname(APPDIR)
+
+STANDARD = {
+    "einrichtung_fertig": False,
+    "schule": {"name": "", "logo": ""},          # unter „Rollen“ einstellbar
+    "ldap": {"server": "", "port": 636, "fingerprint": "", "basedn": "", "binddn": ""},
+    # Anbieter: {"id", "name", "art" (openai|anthropic|azure), "api_base", "api_version", "key_gesetzt",
+    #            "kosten_vom_anbieter", "avv", "verfuegbar": [...], "von_hand": [...]}
+    "anbieter": [],
+    # freigegebene Modelle: {"anbieter", "modell", "azubis", "lehrkraefte", "preis_ein", "preis_aus"} (Euro/1 Mio. Tokens)
+    "modelle": [],
+    "standardmodell": "",                 # "anbieter/modell" -> Alias schul-modell
+    "ausweichmodell": "",                 # "anbieter/modell" oder leer
+    "https": {"hostname": "", "modus": "intern", "email": "", "proxy_ips": ""},
+    "azubis": {"praefix": "p_ki_", "standard_tage": 1, "max_tage": 10, "tagesbudget": 0.50, "rpm": 10,
+               "max_tagesbudget": 4.00, "schritt": 0.50},
+    "deckel": {"tag": 15.00, "woche": 75.00},
+    "lehrkraefte": {"aktiv": True, "monatsbudget": 10.00, "rpm": 20, "deckel_monat": 100.00, "nur_gruppe": ""},
+    "rollen": {"admin_gruppe": "", "admin_benutzer": [], "abrechnung_gruppe": "", "abrechnung_benutzer": []},
+    "verteilung": {"adresse": "",
+                   "termine_csv": "/srv/samba/schools/default-school/share/teachers/KI-Termine.csv"},
+    "erledigt": [],                       # Schritte des Einrichtungsassistenten
+}
+
+MODELL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$")
+HOST_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+# Vorlagen für „Anbieter hinzufügen“. art: openai = OpenAI-kompatibel (die meisten Anbieter)
+VORLAGEN = {
+    "dgpt": {"name": "DeutschlandGPT", "art": "openai", "api_base": "https://api.deutschlandgpt.de/v2",
+             "kosten_vom_anbieter": True},
+    "openai_kompatibel": {"name": "OpenAI-kompatibler Anbieter", "art": "openai", "api_base": "https://"},
+    "mistral": {"name": "Mistral", "art": "openai", "api_base": "https://api.mistral.ai/v1"},
+    "openai": {"name": "OpenAI", "art": "openai", "api_base": "https://api.openai.com/v1"},
+    "anthropic": {"name": "Anthropic", "art": "anthropic", "api_base": "https://api.anthropic.com"},
+    "gemini": {"name": "Google Gemini", "art": "openai",
+               "api_base": "https://generativelanguage.googleapis.com/v1beta/openai"},
+    "azure": {"name": "Azure OpenAI", "art": "azure", "api_base": "https://NAME.openai.azure.com",
+              "api_version": "2024-10-21"},
+    "lokal": {"name": "Lokaler Server (Ollama, vLLM)", "art": "openai", "api_base": "http://10.0.0.X:11434/v1"},
+}
+ARTEN = {"openai": "OpenAI-kompatibel", "anthropic": "Anthropic", "azure": "Azure OpenAI"}
+ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
+
+
+class Fehler(Exception):
+    """Fehler mit verständlicher Meldung für die Oberfläche."""
+
+
+def version(pfad=RELEASE):
+    try:
+        return open(os.path.join(pfad, "VERSION")).read().strip()
+    except OSError:
+        return "?"
+
+
+def gueltiger_host(text):
+    text = (text or "").strip()
+    try:
+        socket.inet_aton(text)
+        return re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", text) is not None
+    except OSError:
+        return bool(HOST_RE.match(text))
+
+
+# ---------------------------------------------------------------- Einstellungen
+def _mischen(basis, neu):
+    for k, v in neu.items():
+        if isinstance(v, dict) and isinstance(basis.get(k), dict):
+            _mischen(basis[k], v)
+        else:
+            basis[k] = v
+    return basis
+
+
+def migriere(s):
+    """Einstellungen älterer Versionen umstellen (1.0: nur DeutschlandGPT unter "dgpt")."""
+    alt = s.pop("dgpt", None)
+    if alt and not s["anbieter"] and alt.get("key_gesetzt"):
+        s["anbieter"] = [{"id": "dgpt", "name": "DeutschlandGPT", "art": "openai", "api_base": alt["api_base"],
+                          "api_version": "", "key_gesetzt": True, "kosten_vom_anbieter": True, "avv": True,
+                          "verfuegbar": alt.get("verfuegbar", []), "von_hand": []}]
+        alle = list(dict.fromkeys(alt.get("modelle_azubis", []) + alt.get("modelle_lehrkraefte", [])))
+        s["modelle"] = [{"anbieter": "dgpt", "modell": m, "azubis": m in alt.get("modelle_azubis", []),
+                         "lehrkraefte": m in alt.get("modelle_lehrkraefte", []), "preis_ein": None,
+                         "preis_aus": None} for m in alle]
+        if alt.get("standardmodell"):
+            s["standardmodell"] = "dgpt/" + alt["standardmodell"]
+    s["erledigt"] = ["modelle" if e == "deutschlandgpt" else e for e in s["erledigt"]]
+    return s
+
+
+def versionsschluessel(v):
+    """Zum Vergleichen: 0.9.0 < 0.9.1 < 1.0.0-rc1 < 1.0.0."""
+    basis, _, vorab = (v or "0").partition("-")
+    zahlen = tuple(int(x) if x.isdigit() else 0 for x in basis.split("."))
+    return zahlen + (0,) * (4 - len(zahlen)), 0 if vorab else 1, vorab
+
+
+def lade_settings():
+    s = copy.deepcopy(STANDARD)
+    if os.path.exists(SETTINGS):
+        with open(SETTINGS) as f:
+            _mischen(s, json.load(f))
+    return migriere(s)
+
+
+def anbieter(S, aid):
+    return next((a for a in S["anbieter"] if a["id"] == aid), None)
+
+
+def env_name(aid):
+    return f"ANBIETER_{aid.upper()}_KEY"
+
+
+def modellnamen(S, gruppe):
+    """Modellnamen für die Keys einer Gruppe (azubis|lehrkraefte): schul-modell zuerst, dann die Auswahl."""
+    return (["schul-modell"] if S["standardmodell"] else []) + [m["modell"] for m in S["modelle"] if m.get(gruppe)]
+
+
+def privat(host):
+    """Lokale Adressen dürfen ohne HTTPS angesprochen werden (eigener Server im Schulnetz)."""
+    import ipaddress
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return "." not in host or host.endswith((".lan", ".local", ".intern", ".internal"))
+
+
+def gueltige_base(url):
+    m = re.fullmatch(r"(https?)://([A-Za-z0-9.-]+)(:\d+)?(/[A-Za-z0-9._/-]*)?", url or "")
+    return bool(m) and (m.group(1) == "https" or privat(m.group(2)))
+
+
+def modelle_abrufen(a, key):
+    """Modellliste beim Anbieter abfragen. a = Anbieter-Eintrag. Azure: keine Liste (Deployments von Hand)."""
+    import requests
+    base = a["api_base"].rstrip("/")
+    if a["art"] == "azure":
+        return []
+    if a["art"] == "anthropic":
+        r = requests.get(base + "/v1/models", params={"limit": 1000}, timeout=20,
+                         headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    else:
+        r = requests.get(base + "/models", timeout=20, headers={"Authorization": f"Bearer {key}"} if key else {})
+    if r.status_code in (401, 403):
+        raise Fehler(f"Der Anbieter lehnt den Key ab (HTTP {r.status_code}).")
+    r.raise_for_status()
+    d = r.json()
+    liste = d.get("data", d.get("models", [])) if isinstance(d, dict) else d
+    ids = {str(m.get("id") or m.get("name") if isinstance(m, dict) else m) for m in liste}
+    return sorted(i for i in ids if MODELL_RE.match(i))
+
+
+def json_schreiben(pfad, daten, modus=0o640):
+    tmp = f"{pfad}.tmp{os.getpid()}"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, modus), "w") as f:
+        json.dump(daten, f, indent=2, sort_keys=True, ensure_ascii=False)
+    os.chmod(tmp, modus)
+    os.replace(tmp, pfad)
+
+
+def aendere_json(pfad, fn, standard=None, modus=0o640):
+    """Datei gesperrt lesen, mit fn ändern, atomar schreiben. Gibt das Ergebnis von fn zurück."""
+    with open(pfad + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        if os.path.exists(pfad):
+            with open(pfad) as f:
+                d = json.load(f)
+        else:
+            d = copy.deepcopy(standard) if standard is not None else {}
+        erg = fn(d)
+        json_schreiben(pfad, d, modus)
+        return erg
+
+
+def aendere_settings(fn):
+    def wrap(d):
+        voll = migriere(_mischen(copy.deepcopy(STANDARD), d))
+        erg = fn(voll)
+        d.clear()
+        d.update(voll)
+        return erg
+    return aendere_json(SETTINGS, wrap)
+
+
+def geheimnis(name, dienst):
+    """Geheimnis des Dienstes lesen (/etc/ki-gateway/secrets/<dienst>/<name>), leer wenn nicht vorhanden."""
+    try:
+        with open(os.path.join(SECRETS, dienst, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def domain(basedn):
+    return ".".join(t.split("=", 1)[1] for t in basedn.split(",") if t.strip().upper().startswith("DC="))
+
+
+# ---------------------------------------------------------------- LDAPS mit Fingerabdruck
+def zertifikat_holen(host, port=636):
+    """Server-Zertifikat ohne Prüfung holen; Angaben zum Vergleich mit dem Fingerabdruck auf dem Server."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, int(port)), timeout=8) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as s:
+                der = s.getpeercert(binary_form=True)
+    except OSError as e:
+        raise Fehler(f"Keine TLS-Verbindung zu {host}:{port} ({e}).") from e
+    fp = hashlib.sha256(der).hexdigest()
+    pem = ssl.DER_cert_to_PEM_cert(der)
+    info = subprocess.run(["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-nameopt", "oneline"],
+                          input=pem, capture_output=True, text=True).stdout
+    felder = dict(z.split("=", 1) for z in info.splitlines() if "=" in z)
+    return {"fingerprint": fp, "fingerprint_anzeige": fp_anzeige(fp),
+            "subject": felder.get("subject", "").strip(), "issuer": felder.get("issuer", "").strip(),
+            "bis": felder.get("notAfter", "").strip()}
+
+
+def fp_anzeige(fp):
+    return ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)).upper()
+
+
+def ldap_verbindung(L, user, password, fingerprint=None):
+    """LDAPS-Verbindung; das Zertifikat muss zum bestätigten Fingerabdruck passen (Pinning).
+    L = settings['ldap']. Wirft Fehler mit verständlicher Meldung."""
+    from ldap3 import Connection, Server, Tls
+    from ldap3.core.exceptions import LDAPException
+    fp_soll = (fingerprint or L.get("fingerprint", "")).lower().replace(":", "")
+    if not L.get("server") or not fp_soll:
+        raise Fehler("linuxmuster-Verbindung ist noch nicht eingerichtet.")
+    tls = Tls(validate=ssl.CERT_NONE)
+    server = Server(L["server"], port=int(L.get("port", 636)), use_ssl=True, tls=tls, connect_timeout=8)
+    conn = Connection(server, user=user, password=password, receive_timeout=20, read_only=True)
+    try:
+        conn.open()
+        der = conn.socket.getpeercert(binary_form=True)
+        if hashlib.sha256(der).hexdigest() != fp_soll:
+            conn.unbind()
+            raise Fehler("Das Zertifikat des linuxmuster-Servers hat sich geändert. "
+                         "Admin: unter Einstellungen → linuxmuster neu bestätigen.")
+        if not conn.bind():
+            raise Fehler("Anmeldung abgelehnt (Benutzer oder Passwort falsch).")
+    except LDAPException as e:
+        raise Fehler(f"LDAP-Fehler: {e}") from e
+    return conn
+
+
+def ldap_dienst(S, dienst):
+    L = S["ldap"]
+    return ldap_verbindung(L, L["binddn"], geheimnis("ldap", dienst))
+
+
+# ---------------------------------------------------------------- Datenbank (nur lesen)
+def sql(dienst, abfrage, params=()):
+    import psycopg2
+    conn = psycopg2.connect(host="127.0.0.1", port=5432, dbname="litellm", user="kigw_read",
+                            password=geheimnis("db-read", dienst), connect_timeout=5)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(abfrage, params)
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def ausgaben_seit(dienst, seit, nur_team=None, ohne_team=None):
+    """Kosten aller Buchungen in LiteLLM seit dem Zeitpunkt (aware datetime)."""
+    q = 'select coalesce(sum(spend),0) from "LiteLLM_SpendLogs" where "startTime" >= %s'
+    p = [seit.astimezone(dt.timezone.utc).replace(tzinfo=None)]
+    if nur_team:
+        q += " and team_id = %s"
+        p.append(nur_team)
+    if ohne_team:
+        q += " and team_id is distinct from %s"
+        p.append(ohne_team)
+    return float(sql(dienst, q, p)[0][0] or 0)
+
+
+# ---------------------------------------------------------------- Aufträge an den Root-Dienst
+def auftrag(aktion, daten=None, warten=0):
+    """Auftrag ablegen (Path-Unit startet ki-gateway-jobs.service). Mit warten>0 auf das Ergebnis warten."""
+    jid = f"{int(time.time())}-{secrets.token_hex(6)}"
+    tmp = os.path.join(JOBS_NEU, jid + ".json")
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        json.dump({"id": jid, "aktion": aktion, "daten": daten or {}}, f)
+    os.rename(tmp, os.path.join(JOBS, jid + ".json"))
+    if warten:
+        return warte_auf(jid, warten)
+    return {"id": jid, "status": "wartet"}
+
+
+def ergebnis(jid):
+    if not re.fullmatch(r"\d+-[0-9a-f]{12}", jid or ""):
+        return None
+    try:
+        with open(os.path.join(RESULTS, jid + ".json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def warte_auf(jid, sekunden):
+    ende = time.time() + sekunden
+    while time.time() < ende:
+        e = ergebnis(jid)
+        if e and e.get("status") in ("ok", "fehler"):
+            return e
+        time.sleep(0.5)
+    return {"id": jid, "status": "laeuft", "meldung": "Der Auftrag läuft noch."}

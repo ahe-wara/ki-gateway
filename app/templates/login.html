@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block inhalt %}
+<div class="karte" style="max-width:380px;margin:3rem auto">
+<h1>Anmelden</h1><p class="hinweis">Mit Ihrem linuxmuster-Konto.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<p><input type="text" name="user" placeholder="Benutzername" autofocus style="width:100%"></p>
+<p><input type="password" name="pw" placeholder="Passwort" style="width:100%"></p>
+<button class="knopf">Anmelden</button></form></div>
+{% endblock %}

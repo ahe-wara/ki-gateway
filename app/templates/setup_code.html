@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block inhalt %}
+<div class="karte" style="max-width:460px;margin:3rem auto">
+<h1>{% if S.einrichtung_fertig %}Notfallzugang{% else %}Einrichtung{% endif %}</h1>
+<p class="hinweis">Den Einrichtungscode hat das Installationsprogramm am Ende ausgegeben.
+Neuer Code auf dem Gateway: <code>sudo ki-gateway neuer-code</code></p>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<p><input type="text" name="code" placeholder="XXXX-XXXX-XXXX" autofocus autocomplete="off" style="width:100%;font-size:1.2rem;letter-spacing:.1em"></p>
+<button class="knopf">Weiter</button></form>
+{% if S.einrichtung_fertig %}<p class="hinweis"><a href="{{ url_for('login') }}">Zur normalen Anmeldung</a></p>{% endif %}</div>
+{% endblock %}

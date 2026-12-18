@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block kopf %}{% if e.status in ('wartet', 'laeuft') %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block inhalt %}
+<div class="karte"><h1>{{ {'update': 'Update', 'backup': 'Sicherung'}.get(e.aktion, 'Auftrag') }}</h1>
+<p>{% if e.status == 'ok' %}<span class="status an">fertig</span>{% elif e.status == 'fehler' %}<span class="status aus">Fehler</span>
+{% else %}<span class="status an">läuft …</span> <span class="hinweis">Die Seite lädt sich selbst neu.</span>{% endif %}</p>
+{% if e.meldung %}<p><b>{{ e.meldung }}</b></p>{% endif %}
+{% if e.protokoll %}<pre class="log">{{ e.protokoll|join('\n') }}</pre>{% endif %}
+<p><a href="{{ url_for('system') }}">← System</a></p></div>
+{% endblock %}

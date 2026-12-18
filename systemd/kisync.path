@@ -1,0 +1,10 @@
+[Unit]
+Description=KI-Gateway Abgleich sofort nach Änderungen im Web
+
+[Path]
+PathChanged=/var/lib/ki-gateway/web/web.json
+PathChanged=/var/lib/ki-gateway/web/settings.json
+Unit=kisync.service
+
+[Install]
+WantedBy=paths.target

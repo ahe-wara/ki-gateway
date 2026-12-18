@@ -1,0 +1,55 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>KI-Gateway</title>
+{% block kopf %}{% endblock %}
+<style>
+ :root{--magenta:#DB1882;--magenta-d:#A8115F;--tuerkis:#18B6CD;--tuerkis-d:#0A7584;--orange:#F08807;--gelb:#F9B208;
+  --lila:#8B86C0;--grau:#797A7F;--text:#64646E;--linie:#E4E4E8;--flaeche:#F5F5F7}
+ body{font-family:Netto,Helvetica,Arial,sans-serif;margin:0;background:var(--flaeche);color:var(--text);font-size:16px}
+ header{background:#fff;padding:.7rem 1.5rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;border-bottom:1px solid var(--linie)}
+ .marke{display:flex;align-items:center;gap:1.2rem;color:#000;text-decoration:none}
+ .marke img{height:58px} .marke span{font-weight:700;font-size:1.3rem;color:var(--tuerkis-d);border-left:2px solid var(--linie);padding-left:1.2rem;white-space:nowrap}
+ header .wer{font-size:.95rem} header a{color:var(--magenta-d)}
+ main{max-width:1050px;margin:1.5rem auto;padding:0 1rem}
+ .karte{background:#fff;border-radius:10px;padding:1.3rem 1.6rem;margin-bottom:1.2rem;box-shadow:0 1px 4px #0000000f}
+ h1{font-size:1.7rem;margin:.2rem 0 1rem;color:#000} h2{font-size:1.2rem;margin:0 0 .8rem;color:#000} h3{font-size:1.05rem;color:#000;margin:1.2rem 0 .5rem}
+ .hinweis{color:var(--grau);font-size:.93rem} .meldung{background:#E6F6F9;border:1px solid #A9DFE8;color:#0A5763;padding:.6rem 1rem;border-radius:8px;margin-bottom:1rem}
+ .meldung.fehler{background:#FBE4EF;border-color:#F0A9CB;color:var(--magenta-d)}
+ .status{display:inline-block;padding:.25rem .8rem;border-radius:99px;font-weight:700}
+ .an{background:#E1F5F8;color:var(--tuerkis-d)} .aus{background:#FBE4EF;color:var(--magenta-d)}
+ .monate{display:flex;gap:1.8rem;flex-wrap:wrap} table.kal{border-collapse:collapse} .kal caption{color:#000;padding-bottom:.3rem}
+ .kal th{font-size:.8rem;color:var(--grau);padding:.2rem;font-weight:400}
+ .kal td{padding:2px} .kal button{width:2.3rem;height:2.1rem;border:1px solid var(--linie);background:#fff;border-radius:6px;cursor:pointer;font:inherit;font-size:.9rem;color:var(--text)}
+ .kal button:hover{border-color:var(--tuerkis)} .kal button.frei{background:var(--tuerkis-d);color:#fff;border-color:var(--tuerkis-d);font-weight:700}
+ .kal button.heute{outline:2px solid var(--orange);outline-offset:1px} .kal button:disabled{opacity:.35;cursor:default}
+ .kal .fremd button{visibility:hidden} .kal .we button:not(.frei){background:var(--flaeche)}
+ form.zeile{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}
+ input[type=date],input[type=text],input[type=password],input[type=number],input[type=email],input[type=month],select,textarea{padding:.45rem .6rem;border:1px solid #CFCFD6;border-radius:6px;font:inherit;box-sizing:border-box}
+ input:focus{outline:2px solid var(--tuerkis);border-color:var(--tuerkis)} input[type=checkbox],input[type=radio]{accent-color:var(--tuerkis-d)}
+ .knopf{background:var(--magenta);color:#fff;border:0;border-radius:6px;padding:.55rem 1rem;cursor:pointer;font:inherit;font-weight:700;font-size:.93rem;text-decoration:none;display:inline-block}
+ .knopf:hover{background:var(--magenta-d)} .knopf.hell{background:#fff;color:var(--magenta-d);border:1px solid var(--magenta)}
+ .knopf.klein{padding:.3rem .65rem;font-size:.85rem} .knopf:disabled{background:#D5D5DA;cursor:default}
+ table.liste{width:100%;border-collapse:collapse} .liste th{color:#000;font-weight:700}
+ .liste th,.liste td{text-align:left;padding:.5rem;border-bottom:1px solid var(--linie)}
+ .balken{background:var(--linie);border-radius:4px;height:.6rem;width:8rem;display:inline-block;vertical-align:middle;margin-right:.5rem}
+ .balken span{display:block;height:100%;border-radius:4px;background:var(--tuerkis)} .balken span.knapp{background:var(--orange)} .balken span.voll{background:var(--magenta)}
+ .deckel{display:flex;gap:2rem;flex-wrap:wrap} .deckel div{min-width:15rem}
+ a{color:var(--tuerkis-d);font-weight:700}
+ .reiter{display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:1rem} .reiter a{padding:.45rem .9rem;border-radius:99px;background:#fff;text-decoration:none;color:var(--text);font-weight:400;border:1px solid var(--linie)}
+ .reiter a.aktiv{background:var(--tuerkis-d);color:#fff;border-color:var(--tuerkis-d);font-weight:700} .reiter a.ok::after{content:" ✓"}
+ .feld{display:grid;grid-template-columns:15rem 1fr;gap:.6rem 1rem;align-items:center;margin:.4rem 0} .feld label{color:#000}
+ .feld input[type=text],.feld input[type=password],.feld input[type=email]{width:100%;max-width:32rem}
+ .feld input[type=number]{width:8rem}
+ code,.fp{font-family:Consolas,monospace;font-size:.9rem;background:var(--flaeche);padding:.1rem .3rem;border-radius:4px;word-break:break-all}
+ .modelle td,.modelle th{padding:.3rem .6rem;border-bottom:1px solid var(--linie);text-align:left} .modelle td.m{text-align:center}
+ pre.log{background:#1E1E24;color:#E4E4E8;padding:1rem;border-radius:8px;overflow:auto;font-size:.82rem;max-height:28rem}
+ @media (max-width:700px){.feld{grid-template-columns:1fr}}
+</style></head><body>
+<header><a class="marke" href="{{ url_for('start') if session.user and S.einrichtung_fertig else '#' }}">{% if S.schule.logo %}<img src="{{ S.schule.logo }}" alt="{{ S.schule.name }}">{% elif S.schule.name %}<b>{{ S.schule.name }}</b>{% endif %}<span>KI-Gateway</span></a>
+{% if session.user %}<span class="wer">
+{% if S.einrichtung_fertig %}{% if session.lehrkraft %}<a href="{{ url_for('start') }}">Meine Projekte</a> · {% endif %}
+{% if session.abrechnung or session.admin %}<a href="{{ url_for('abrechnung') }}">Abrechnung</a> · {% endif %}
+{% if session.admin %}<a href="{{ url_for('einstellungen') }}">Einstellungen</a> · <a href="{{ url_for('system') }}">System</a> · {% endif %}{% endif %}
+{{ session.name }} · <a href="{{ url_for('logout') }}">Abmelden</a></span>{% endif %}</header>
+<main>{% for m in get_flashed_messages() %}<div class="meldung{% if m.startswith('Nicht') or 'fehlgeschlagen' in m or 'stimmt nicht' in m %} fehler{% endif %}">{{ m }}</div>{% endfor %}
+{% block inhalt %}{% endblock %}</main>
+<p class="hinweis" style="text-align:center">KI-Gateway {{ version }}</p></body></html>

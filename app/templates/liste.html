@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block inhalt %}
+<div class="karte"><h1>Meine KI-Projekte</h1>
+{% if projekte %}<ul>{% for p in projekte %}<li><a href="{{ url_for('projekt', projekt=p) }}">{{ p }}</a></li>{% endfor %}</ul>
+{% else %}<p>Sie sind in keinem KI-Projekt Admin.</p>{% endif %}
+<p class="hinweis">Neues KI-Projekt: in der linuxmuster-Oberfläche unter „Einschreiben“ → „Projekte“ ein Projekt anlegen,
+dessen Name mit <b>{{ S.azubis.praefix }}</b> beginnt, und Azubis oder Klassen hinzufügen.
+Ohne weitere Angabe ist es {{ S.azubis.standard_tage }} Tag(e) ab der Anlage freigegeben. Eine Zahl am Ende verlängert das:
+<b>{{ S.azubis.praefix }}hausmesse-3</b> = 3 Tage (höchstens {{ S.azubis.max_tage }}). Einzelne Tage lassen sich danach hier im Kalender eintragen.
+„Beitretbar“ bitte nicht anhaken.</p></div>
+{% endblock %}
