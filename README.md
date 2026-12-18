@@ -44,6 +44,8 @@ die Abholung läuft jetzt über Port 2222 statt 22.
 
 ## 2. Einrichten im Browser
 
+Bilder der Oberfläche: [Einstellungen](docs/einstellungen.png), [System](docs/system.png), [Mein KI-Zugang (Azubis)](docs/mein-ki-zugang.png).
+
 Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode eingeben. Der Assistent hat sechs Schritte:
 
 | Schritt | Was | Hinweis |
