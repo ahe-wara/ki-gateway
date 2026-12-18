@@ -232,10 +232,43 @@ def test_server_skript_ist_gueltiges_bash(web, tmp_path):
         key_termine="-----BEGIN OPENSSH PRIVATE KEY-----\ndef\n-----END OPENSSH PRIVATE KEY-----")
     skript = tmp_path / "ki-gateway-server.sh"
     skript.write_text(text)
-    assert subprocess.run(["bash", "-n", str(skript)]).returncode == 0
-    if shutil.which("shellcheck"):
-        r = subprocess.run(["shellcheck", "-S", "warning", str(skript)], capture_output=True, text=True)
-        assert r.returncode == 0, r.stdout
+    # das Skript, das danach alle 5 Minuten als root läuft, und sein Python-Teil
+    innen = text.split("<<'SKRIPT'\n", 1)[1].split("\nSKRIPT\n", 1)[0]
+    (tmp_path / "verteilen.sh").write_text(innen)
+    python = innen.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    compile(python, "verteilen.py", "exec")
+    for s in (skript, tmp_path / "verteilen.sh"):
+        assert subprocess.run(["bash", "-n", str(s)]).returncode == 0
+        if shutil.which("shellcheck"):
+            r = subprocess.run(["shellcheck", "-S", "warning", str(s)], capture_output=True, text=True)
+            assert r.returncode == 0, r.stdout
+    # root schreibt nie über einen Pfad im Home-Laufwerk (Symlinks), nur über Datei-Deskriptoren
+    assert "O_NOFOLLOW" in python and "dir_fd=d" in python
+    assert "chown" not in innen.replace("fchown", "") and '> "$ziel' not in innen
+    assert "sophomorixRole=student" in innen
+
+
+def test_verteilung_folgt_keinen_symlinks(web, tmp_path):
+    """Python-Teil des Server-Skripts: eine Verknüpfung im Home-Laufwerk wird ersetzt, nicht befolgt."""
+    import os
+    import subprocess
+    import sys
+    text = web.SKRIPTE.get_template("server-skript.sh").render(gw="10.0.0.6", csv="/x.csv", hostkey="k", version="1",
+                                                               datum="", key_keys="", key_termine="")
+    python = text.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    home, opfer, quelle = tmp_path / "home", tmp_path / "opfer.txt", tmp_path / "quelle.txt"
+    home.mkdir()
+    opfer.write_text("geheim")
+    quelle.write_text("Key: sk-1\nAdresse: https://gw/v1\n")
+    ziel = home / "KI-Zugang-p_ki_test.txt"
+    ziel.symlink_to(opfer)
+    python = python.replace("uid, 100)", "uid, -1)")      # Gruppe users (100) darf nur root setzen
+    lauf = lambda: subprocess.run([sys.executable, "-c", python, str(quelle), str(ziel), str(os.getuid())]).returncode
+    assert lauf() == 0
+    assert opfer.read_text() == "geheim" and not ziel.is_symlink()
+    assert ziel.read_bytes() == b"Key: sk-1\r\nAdresse: https://gw/v1\r\n"
+    assert oct(ziel.stat().st_mode & 0o777) == "0o600"
+    assert lauf() == 3                                   # unverändert: nichts geschrieben
 
 
 # ---------------------------------------------------------------- Bremse bei der Anmeldung
@@ -299,3 +332,12 @@ def test_abrechnung_zeigt_archiv(client):
     anmelden(client, "admin1")
     assert "Aus dem Archiv" in client.get("/abrechnung?monat=2026-01").text
     assert "Aus dem Archiv" not in client.get("/abrechnung?monat=2026-02").text
+
+
+def test_csv_ohne_formeln(client, web, monkeypatch):
+    zeile = {"projekt": "p_ki_x", "lehrkraefte": '=HYPERLINK("http://boese")', "klassen": "@fi23a;-1", "azubis": 1,
+             "tage": 1, "anfragen": 2, "tokens": 30, "kosten": 0.5}
+    monkeypatch.setattr(web, "monatsabrechnung", lambda monat: [zeile])
+    anmelden(client, "admin1")
+    zeilen = client.get("/abrechnung.csv").text.splitlines()
+    assert zeilen[1].split(";")[2:4] == ["'=HYPERLINK(\"http://boese\")", "'@fi23a,-1"]

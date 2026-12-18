@@ -963,9 +963,11 @@ def abrechnung_csv():
     monat = monat_aus(request.args.get("monat"))
     projekte = monatsabrechnung(monat)
     z4 = lambda x: f"{x:.4f}".replace(".", ",")
+    # Texte aus linuxmuster: keine Formeln für Excel (=, +, -, @ am Anfang), kein Feldtrenner
+    t = lambda x: ("'" + x if str(x)[:1] in "=+-@\t\r" else str(x)).replace(";", ",")
     zeilen = ["Monat;Projekt;Lehrkraefte;Klassen;Personen mit Nutzung;Tage mit Nutzung;Anfragen;Tokens;Kosten EUR"]
     for p in projekte:
-        zeilen.append(";".join([f"{monat:%Y-%m}", p["projekt"], p["lehrkraefte"], p["klassen"], str(p["azubis"]),
+        zeilen.append(";".join([f"{monat:%Y-%m}", t(p["projekt"]), t(p["lehrkraefte"]), t(p["klassen"]), str(p["azubis"]),
                                 str(p["tage"]), str(p["anfragen"]), str(p["tokens"]), z4(p["kosten"])]))
     zeilen.append(";".join([f"{monat:%Y-%m}", "Summe", "", "", "", "", str(sum(p["anfragen"] for p in projekte)),
                             str(sum(p["tokens"] for p in projekte)), z4(sum(p["kosten"] for p in projekte))]))

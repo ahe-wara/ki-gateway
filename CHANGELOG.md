@@ -2,6 +2,18 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 0.9.4
+
+Sicherheit (Ergebnis des Sicherheits-Reviews):
+
+- **Server-Skript neu herunterladen und auf dem linuxmuster-Server erneut ausführen**
+  (Einstellungen → Verteilung → „Skript herunterladen“). Das bisherige Verteil-Skript schrieb als root in die
+  Home-Laufwerke und folgte dabei Verknüpfungen (Symlinks): Wer im eigenen Home-Laufwerk eine Verknüpfung anlegen
+  kann, hätte damit beliebige Dateien auf dem linuxmuster-Server überschreiben und übernehmen können. Jetzt wird
+  keiner Verknüpfung mehr gefolgt, Namen und Größe der abgeholten Dateien werden geprüft, und Dateien gehen nur an
+  Azubis und Lehrkräfte.
+- CSV-Export der Abrechnung: Texte aus linuxmuster werden nicht mehr als Excel-Formeln ausgeführt.
+
 ## 0.9.3
 
 - Anmeldung gebremst: nach 5 Fehlversuchen pro Konto oder 20 pro Adresse 15 Minuten Pause; linuxmuster wird dann nicht

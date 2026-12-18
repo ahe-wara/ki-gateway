@@ -46,23 +46,52 @@ date '+%Y-%m-%d %H:%M:%S' > "$ABLAGE/letzter-abruf"
 rsync -t -e "$SSH -i /root/.ssh/ki-gateway_termine" "$ABLAGE/letzter-abruf" "$GW:letzter-abruf" 2>/dev/null || true
 
 # 3. in die Home-Laufwerke verteilen
+# Sicherheit: Was vom Gateway kommt, wird geprüft (Namen, Größe, nur Azubis und Lehrkräfte). Ins Home-Laufwerk
+# schreibt root so, dass keine Verknüpfung (Symlink) darin befolgt wird: Datei neu anlegen, dann umbenennen.
 neu=$(mktemp)
 for datei in "$ABLAGE"/keys/*/*.txt; do
-  [ -f "$datei" ] || continue
+  [ -f "$datei" ] && [ ! -L "$datei" ] || continue
   projekt=$(basename "$(dirname "$datei")")
   sam=$(basename "$datei" .txt)
-  home=$(ldbsearch -H /var/lib/samba/private/sam.ldb "(sAMAccountName=$sam)" unixHomeDirectory 2>/dev/null \
-         | sed -n 's/^unixHomeDirectory: //p')
-  uid=$(getent passwd "$sam" | cut -d: -f3)   # Unix-ID kommt von winbind
-  [ -n "$home" ] && [ -d "$home" ] && [ -n "$uid" ] || { echo "kein Home für $sam"; continue; }
-  ziel="$home/KI-Zugang-$projekt.txt"
-  sed 's/$/\r/' "$datei" > "$ziel.tmp"       # Windows-Zeilenenden für den Editor
-  if cmp -s "$ziel.tmp" "$ziel"; then
-    rm -f "$ziel.tmp"
-  else
-    chown "$uid":100 "$ziel.tmp" && chmod 600 "$ziel.tmp" && mv "$ziel.tmp" "$ziel"
-    echo "$(date '+%F %T') verteilt: $sam ($projekt)"
+  if ! [[ $sam =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && $projekt =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
+     || [ "$(stat -c %s "$datei")" -gt 20000 ]; then
+    echo "übersprungen (Name oder Größe ungültig): $projekt/$sam"; continue
   fi
+  home=$(ldbsearch -H /var/lib/samba/private/sam.ldb \
+         "(&(sAMAccountName=$sam)(|(sophomorixRole=student)(sophomorixRole=teacher)))" unixHomeDirectory 2>/dev/null \
+         | sed -n 's/^unixHomeDirectory: //p')
+  uid=$(getent passwd -- "$sam" | cut -d: -f3)   # Unix-ID kommt von winbind
+  [ -n "$home" ] && [ "$(printf '%s\n' "$home" | wc -l)" = 1 ] && [ -d "$home" ] && [[ $uid =~ ^[0-9]+$ ]] \
+    && [ "$uid" -ge 1000 ] || { echo "kein Home für $sam"; continue; }
+  ziel="$home/KI-Zugang-$projekt.txt"
+  python3 - "$datei" "$ziel" "$uid" <<'PY'
+import os, sys
+quelle, ziel, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with open(quelle, "rb") as f:
+    daten = f.read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")     # Windows-Zeilenenden für den Editor
+ordner, name = os.path.split(ziel)
+d = os.open(ordner, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    try:
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=d), "rb") as alt:
+            if alt.read(len(daten) + 1) == daten:
+                sys.exit(3)                                  # unverändert
+    except OSError:
+        pass
+    tmp = f".{name}.{os.getpid()}.neu"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d), "wb") as f:
+        os.fchown(f.fileno(), uid, 100)
+        os.fchmod(f.fileno(), 0o600)
+        f.write(daten)
+    os.rename(tmp, name, src_dir_fd=d, dst_dir_fd=d)        # ersetzt auch eine Verknüpfung, ohne ihr zu folgen
+finally:
+    os.close(d)
+PY
+  case $? in
+    0) echo "$(date '+%F %T') verteilt: $sam ($projekt)" ;;
+    3) ;;
+    *) echo "$(date '+%F %T') nicht geschrieben: $sam ($projekt)" ;;
+  esac
   echo "$ziel" >> "$neu"
 done
 
