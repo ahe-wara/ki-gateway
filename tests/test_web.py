@@ -345,9 +345,23 @@ def test_csv_ohne_formeln(client, web, monkeypatch):
              "tage": 1, "anfragen": 2, "tokens": 30, "kosten": 0.5}
     monkeypatch.setattr(web, "monatsabrechnung", lambda monat: [zeile])
     anmelden(client, "admin1")
-    zeilen = client.get("/abrechnung.csv").text.splitlines()
-    assert zeilen[1].split(";")[2:4] == ["'=HYPERLINK(\"http://boese\")", "'@fi23a,-1"]
-    assert zeilen[1].endswith(";0,5000;")                     # leere Kennung bleibt leer
+    zeilen = client.get("/abrechnung.csv?monat=2026-12").text.splitlines()
+    assert zeilen[1].split(";")[:5] == ["2026-12", "'@fi23a,-1", "'=HYPERLINK(\"http://boese\")", "p_ki_x", ""]
+    assert zeilen[1].endswith(";0,5000") and zeilen[2].startswith("2026-12;Summe;")
+
+
+def test_abrechnung_und_csv_zeigen_freigabe_und_erhoehung(client, web, monkeypatch):
+    e = {"tag": "2026-12-14", "aktion": "erhöht", "titel": "=1+1", "azubis": 3, "budget": 1.5, "anfragen": 0, "tokens": 0,
+         "kosten": 0.9}
+    zeile = {"projekt": "Web", "kennung": "", "lehrkraefte": "Petra Beispiel", "klassen": "fi23a", "azubis": 3, "tage": 1,
+             "anfragen": 0, "tokens": 0, "kosten": 0.9, "budget": 1.5, "einzeln": [e]}
+    monkeypatch.setattr(web, "monatsabrechnung", lambda monat: [zeile])
+    anmelden(client, "admin1")
+    text = client.get("/abrechnung?monat=2026-12").text
+    assert "Petra Beispiel" in text and "14.12." in text and "3 Azubis" in text and "Budget 1,50 €" in text
+    assert "verbraucht 0,9000 €" in text
+    zeilen = client.get("/abrechnung.csv?monat=2026-12").text.splitlines()
+    assert zeilen[1] == "2026-12-14;fi23a;Petra Beispiel;'=1+1;erhöht;3;1,5000;0;0;0,9000"
 
 
 # ---------------------------------------------------------------- System (Container) und Update
@@ -422,13 +436,13 @@ def test_server_skript_mit_port_der_abholung(client, monkeypatch):
 class FakeKeys:
     """LiteLLM-Schlüsselverwaltung für die Web-Tests."""
     def __init__(self, fehler=False):
-        self.aufrufe, self.fehler = [], fehler
+        self.aufrufe, self.fehler, self.gesperrt = [], fehler, None
 
     def __call__(self, methode, pfad, **kw):
         self.aufrufe.append((pfad, kw.get("json") or kw.get("params")))
-        werte = {"/key/info": {"info": {"key_alias": "f-tl-1234abcd", "team_id": "team-1", "spend": 0.3,
+        werte = {"/key/info": {"info": {"key_alias": "azubi-1234abcd", "team_id": "team-1", "spend": 0.3,
                                         "max_budget": 0.5, "budget_duration": "1d", "models": ["schul-modell"],
-                                        "rpm_limit": 10, "metadata": {"projekt": "f-tl"}, "blocked": None}},
+                                        "rpm_limit": 10, "metadata": {"rolle": "azubi"}, "blocked": self.gesperrt}},
                  "/key/generate": {"key": "sk-NEUERKEY123456wxyz"}}
         if pfad == "/key/generate" and self.fehler:
             raise web_modul().requests.ConnectionError("weg")
@@ -445,11 +459,11 @@ def web_modul():
 
 @pytest.fixture
 def zugang(web, monkeypatch):
-    kigw.json_schreiben(kigw.STATE, {"f-tl": {
-        "team_id": "team-1", "heute": {"datum": dt.date.today().isoformat(), "aktiv": True,
-                                       "grund": "Termin"}, "tage": [],
-        "azubis": {"anna": {"alias": "f-tl-1234abcd", "token": "a" * 64, "maske": "sk-…abcd",
-                            "gesperrt": False, "models": ["schul-modell"], "max_budget": 0.5}}}})
+    kigw.json_schreiben(kigw.AZUBIS, {"team_id": "team-1", "gesperrt": False, "keys": {
+        "anna": {"alias": "azubi-1234abcd", "token": "a" * 64, "maske": "sk-…abcd", "gesperrt": False,
+                 "models": ["schul-modell"], "max_budget": 0.5, "tage": [dt.date.today().isoformat()],
+                 "heute": {"datum": dt.date.today().isoformat(), "aktiv": True, "grund": "Termin", "freigabe": "f-tl",
+                           "titel": "KI bei tlehrer", "lehrkraft": "Theo Lehrer"}}}})
     keys = FakeKeys()
     monkeypatch.setattr(web, "litellm", keys)
     return keys
@@ -462,8 +476,8 @@ def test_azubi_sieht_nur_den_eigenen_zugang(client, zugang):
     for seite in ["/system", "/abrechnung", "/einstellungen", "/freigabe/f-tl", "/freigabe/neu", "/einstellungen/verteilung/skript"]:
         assert client.get(seite).location.endswith("/zugang"), seite
     text = client.get("/zugang").text
-    assert "KI bei tlehrer" in text and "heute freigegeben" in text and "Key anzeigen" in text
-    assert "https://ki.schule.test/v1" in text and "0.30 von 0.50" in text and "sk-…abcd" not in text
+    assert "KI bei tlehrer" in text and "Theo Lehrer" in text and "heute freigegeben" in text and "Key anzeigen" in text
+    assert "https://ki.schule.test/v1" in text and "0,30 von 0,50" in text and "sk-…abcd" not in text
 
 
 def test_azubi_in_admin_gruppe_bleibt_azubi(client, zugang):
@@ -474,42 +488,50 @@ def test_azubi_in_admin_gruppe_bleibt_azubi(client, zugang):
 
 def test_key_wird_einmal_gezeigt_alter_gesperrt(client, zugang, web):
     anmelden(client, "anna")
-    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "f-tl"})
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "azubis"})
     assert "sk-NEUERKEY123456wxyz" in r.text and r.headers["Cache-Control"] == "no-store"
     assert zugang.pfade() == ["/key/info", "/key/update", "/key/block", "/key/generate"]
     umbenannt, gesperrt, neu = (d for p, d in zugang.aufrufe[1:])
-    assert umbenannt["key"] == gesperrt["key"] == "a" * 64 and umbenannt["key_alias"].startswith("f-tl-1234abcd-ersetzt-")
-    assert neu["key_alias"] == "f-tl-1234abcd" and neu["spend"] == 0.3 and neu["team_id"] == "team-1"
+    assert umbenannt["key"] == gesperrt["key"] == "a" * 64 and umbenannt["key_alias"].startswith("azubi-1234abcd-ersetzt-")
+    assert neu["key_alias"] == "azubi-1234abcd" and neu["spend"] == 0.3 and neu["team_id"] == "team-1"
     assert neu["max_budget"] == 0.5 and neu["budget_duration"] == "1d"
-    gespeichert = open(kigw.WEBDATA).read() + open(kigw.STATE).read() + open(web.LOGFILE).read()
+    gespeichert = open(kigw.WEBDATA).read() + open(kigw.AZUBIS).read() + open(web.LOGFILE).read()
     assert "NEUERKEY" not in gespeichert and kigw.key_token("sk-NEUERKEY123456wxyz") in gespeichert
     text = client.get("/zugang").text                 # danach nur noch maskiert
     assert "sk-…wxyz" in text and "NEUERKEY" not in text and "Neuen Key erzeugen" in text
-    client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "f-tl"})
+    client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "azubis"})
     assert zugang.aufrufe[-3][1]["key"] == kigw.key_token("sk-NEUERKEY123456wxyz")   # sperrt den neuesten
+
+
+def test_neuer_key_ohne_freigabe_heute_bleibt_gesperrt(client, zugang):
+    zugang.gesperrt = True
+    anmelden(client, "anna")
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "azubis"})
+    assert "sk-NEUERKEY123456wxyz" in r.text
+    assert zugang.aufrufe[-1] == ("/key/block", {"key": kigw.key_token("sk-NEUERKEY123456wxyz")})
 
 
 def test_hoechstens_fuenf_keys_am_tag(client, zugang):
     anmelden(client, "anna")
     for _ in range(6):
-        r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "f-tl"}, follow_redirects=True)
+        r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "azubis"}, follow_redirects=True)
     assert "Heute wurden schon 5 neue Keys erzeugt" in r.text and zugang.pfade().count("/key/generate") == 5
 
 
 def test_fremdes_projekt_und_ohne_csrf(client, zugang):
     anmelden(client, "anna")
-    assert client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "f-mu"}).status_code == 403
-    assert client.post("/zugang/neu", data={"projekt": "f-tl"}).status_code == 400
+    assert client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "lehrkraefte"}).status_code == 403
+    assert client.post("/zugang/neu", data={"projekt": "azubis"}).status_code == 400
     assert zugang.aufrufe == []
 
 
 def test_fehler_beim_erzeugen_stellt_alten_key_wieder_her(client, zugang):
     zugang.fehler = True
     anmelden(client, "anna")
-    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "f-tl"}, follow_redirects=True)
+    r = client.post("/zugang/neu", data={"csrf": csrf(client), "projekt": "azubis"}, follow_redirects=True)
     assert "konnte gerade nicht erzeugt werden" in r.text
     assert zugang.pfade()[:6] == ["/key/info", "/key/update", "/key/block", "/key/generate", "/key/update", "/key/unblock"]
-    assert zugang.aufrufe[4][1]["key_alias"] == "f-tl-1234abcd"
+    assert zugang.aufrufe[4][1]["key_alias"] == "azubi-1234abcd"
 
 
 def test_lehrkraft_sieht_ihren_lehrkraefte_key(client, zugang):
@@ -617,18 +639,111 @@ def test_azubis_suchen_dazunehmen_abwaehlen(client, ldap):
     assert f()["dazu"] == [] and f()["ohne"] == []
 
 
-def test_verbrauch_mit_einem_aufruf(client, web, monkeypatch):
-    kigw.json_schreiben(kigw.STATE, {"f-tl": {"team_id": "t1", "team_gesperrt": True, "azubis": {
-        "anna": {"alias": "f-tl-1", "token": "a" * 64, "gesperrt": False, "max_budget": 0.5}}}})
-    aufrufe = []
+# ---------------------------------------------------------------- Eine Freigabe pro Klasse und Tag, andere erhöhen
+@pytest.fixture
+def klasse_heute(web, monkeypatch):
+    """tlehrer hat fi23a heute freigegeben (0,50 €). anna hat 0,25 € verbraucht."""
+    d = webdaten()
+    d["termine"] = {"f-tl": [tag(0), tag(1)], "f-mu": [tag(5)]}
+    d["freigaben"]["f-tl"]["lehrkraft"], d["freigaben"]["f-tl"]["angelegt"] = "Theo Lehrer", "2026-01-01"
+    kigw.json_schreiben(kigw.WEBDATA, d)
+    kigw.json_schreiben(kigw.AZUBIS, {"team_id": "t1", "keys": {"anna": {"alias": "azubi-1", "token": "a" * 64}}})
+    monkeypatch.setattr(kigw, "verbrauch_heute", lambda dienst, heute: {"azubi-1": 0.25})
 
-    def litellm(methode, pfad, **kw):
-        aufrufe.append(pfad)
-        return type("A", (), {"json": lambda s: {"team_info": {"blocked": True}, "keys": [
-            {"key_alias": "f-tl-1", "spend": 0.25, "max_budget": 0.5, "budget_reset_at": None}]}})()
-    monkeypatch.setattr(web, "litellm", litellm)
+
+def erhoeht():
+    return [(e["name"], e["um"]) for e in webdaten().get("erhoeht", {}).get(tag(0), {}).get("anna", [])]
+
+
+def test_tag_ist_vergeben(client, klasse_heute):
+    anmelden(client, "mueller")
+    text = client.get("/freigabe/neu").text
+    assert f'"{tag(0)}": "Theo Lehrer"' in text                                          # Kalender im Formular
+    d = {"csrf": csrf(client), "titel": "Zweite", "klasse": "fi23a", "budget": "1"}
+    r = client.post("/freigabe/neu", data={**d, "tag": tag(1)})
+    assert "Nicht gespeichert" in r.text and "fi23a von Theo Lehrer" in r.text and len(webdaten()["freigaben"]) == 2
+    r = client.post("/freigabe/neu", data={**d, "tag": [tag(1), tag(2)]}, follow_redirects=True)
+    assert "Schon freigegeben, daher nicht eingetragen" in r.text and "schon freigegeben von Theo Lehrer" in r.text
+    (i,) = set(webdaten()["freigaben"]) - {"f-tl", "f-mu"}
+    assert webdaten()["termine"][i] == [tag(2)]
+    client.post(f"/freigabe/{i}/termine", data={**d, "aktion": "tag", "tag": tag(1)})
+    assert webdaten()["termine"][i] == [tag(2)]
+    r = client.post("/freigabe/neu", data={**d, "klasse": ["fi23a", "fi23b"], "tag": tag(1)}, follow_redirects=True)
+    assert "Für einzelne Klassen schon freigegeben" in r.text                            # fi23b ist noch frei
+    assert webdaten()["klassentage"]["fi23a"][tag(1)] == "f-tl" and webdaten()["klassentage"]["fi23b"][tag(1)] != "f-tl"
+
+
+def test_zurueckgegebener_tag_ist_wieder_frei(client, klasse_heute):
     anmelden(client, "tlehrer")
-    assert "0,25 von 0,50" in client.get("/freigabe/f-tl").text.replace("0.", "0,") and aufrufe == ["/team/info"]
+    client.post("/freigabe/f-tl/termine", data={"csrf": csrf(client), "aktion": "tag", "tag": tag(1)})
+    client.get("/logout")
+    anmelden(client, "mueller")
+    client.post("/freigabe/f-mu/termine", data={"csrf": csrf(client), "aktion": "tag", "tag": tag(1)})
+    assert tag(1) in webdaten()["termine"]["f-mu"] and webdaten()["klassentage"]["fi23a"][tag(1)] == "f-mu"
+
+
+def test_einzeln_und_alle_erhoehen(client, klasse_heute):
+    anmelden(client, "tlehrer")
+    d = {"csrf": csrf(client)}
+    assert "0,25 von 0,50" in client.get("/freigabe/f-tl").text
+    client.post("/freigabe/f-tl/budget", data={**d, "sam": "anna"})
+    client.post("/freigabe/f-tl/budget", data={**d, "sam": "*alle*"})
+    client.post("/freigabe/f-tl/budget", data={**d, "sam": "cem"})                       # nicht in der Freigabe
+    assert [um for _, um in erhoeht()] == [0.5, 0.5] and "Lehrer" in erhoeht()[0][0]
+    assert "0,25 von 1,50" in client.get("/freigabe/f-tl").text
+    for _ in range(6):
+        r = client.post("/freigabe/f-tl/budget", data={**d, "sam": "anna"}, follow_redirects=True)
+    assert "schon an der Obergrenze" in r.text and "0,25 von 4,00" in r.text and sum(um for _, um in erhoeht()) == 3.5
+
+
+def test_fremde_lehrkraft_erhoeht_nur_die_ganze_klasse(client, klasse_heute):
+    anmelden(client, "mueller")                               # nicht in fi23a eingeschrieben, hat heute nicht freigegeben
+    d = {"csrf": csrf(client)}
+    text = client.get("/klasse/fi23a").text
+    assert "Theo Lehrer" in text and "Anna" not in text and "0,25" not in text and "1 Azubis" in text
+    assert client.post("/klasse/fi23a/budget", data={**d, "sam": "anna"}).status_code == 403
+    assert client.post("/freigabe/f-mu/budget", data={**d, "sam": "anna"}).status_code == 403
+    assert "0,25" not in client.get("/freigabe/f-mu").text
+    client.post("/klasse/fi23a/budget", data={**d, "sam": "*alle*"})
+    ((name, um),) = erhoeht()
+    assert um == 0.5 and "Mueller" in name
+    assert client.get("/klasse/gibtsnicht").status_code == 404
+    assert client.get("/klasse?name=fi23a").location.endswith("/klasse/fi23a")
+
+
+def test_eingeschriebene_lehrkraft_sieht_namen(client, klasse_heute):
+    V = json.load(open(kigw.VERZEICHNIS))
+    V["klassen"]["fi23a"]["lehrkraefte"].append("mueller")
+    kigw.json_schreiben(kigw.VERZEICHNIS, V)
+    anmelden(client, "mueller")
+    assert "/klasse/fi23a" in client.get("/").text                                       # „Klassen heute“
+    assert "Anna" in client.get("/klasse/fi23a").text
+    client.post("/klasse/fi23a/budget", data={"csrf": csrf(client), "sam": "anna"})
+    assert len(erhoeht()) == 1 and "€ Vor Mueller" in client.get("/klasse/fi23a").text
+
+
+def test_kein_erhoehen_bei_schuldeckel_und_ohne_freigabe(client, klasse_heute):
+    anmelden(client, "mueller")
+    d = {"csrf": csrf(client), "sam": "*alle*"}
+    assert "Heute ist niemand freigegeben" in client.post("/klasse/fi23b/budget", data=d, follow_redirects=True).text
+    kigw.json_schreiben(kigw.DECKEL, {"gesperrt": "Tagesdeckel erreicht", "tag": 15, "tag_max": 15, "woche": 15, "woche_max": 75})
+    assert "Schul-Deckel ist erreicht" in client.post("/klasse/fi23a/budget", data=d, follow_redirects=True).text
+    assert erhoeht() == []
+
+
+def test_klassenseite_nur_fuer_lehrkraefte(client, klasse_heute):
+    anmelden(client, "admin1")
+    assert client.get("/klasse/fi23a").status_code == client.get("/klasse?name=fi23a").status_code == 403
+
+
+def test_erste_aenderung_nach_dem_update_raeumt_auf(client):
+    d = webdaten()
+    d.update(erhoehungen={"f-tl": {}}, neue_keys={"f-tl": {"anna": {}}, "lehrkraefte": {"tlehrer": {}}})
+    kigw.json_schreiben(kigw.WEBDATA, d)
+    anmelden(client, "tlehrer")
+    client.post("/freigabe/f-tl/termine", data={"csrf": csrf(client), "aktion": "tag", "tag": tag(3)})
+    d = webdaten()
+    assert "erhoehungen" not in d and set(d["neue_keys"]) == {"lehrkraefte"} and tag(3) in d["klassentage"]["fi23a"]
 
 
 def test_abgleich_knopf_und_bestaetigung(client):

@@ -124,3 +124,38 @@ def test_archivierter_monat_kommt_nicht_aus_der_datenbank(umgebung, monkeypatch)
     json.dump({"2026-01": [zeile]}, open(kigw.ARCHIV, "w"))
     monkeypatch.setattr(kigw, "sql", lambda *a: pytest.fail("Datenbank abgefragt"))
     assert kigw.monatsabrechnung("kiweb", dt.date(2026, 1, 1)) == [zeile]
+
+
+# ---------------------------------------------------------------- Abrechnung nach Klasse, Lehrkraft und Erhöhung
+@pytest.mark.parametrize("kosten, anteile", [
+    (0.0, [0, 0, 0]), (0.3, [0.3, 0, 0]), (0.8, [0.5, 0.3, 0]), (1.2, [0.5, 0.5, 0.2]), (1.6, [0.5, 0.5, 0.6])])
+def test_kosten_aufteilen(kosten, anteile):
+    erg = kigw.aufteilen(kosten, 0.5, [["Petra", 0.5], ["Max", 0.5]])
+    assert erg == pytest.approx(anteile) and sum(erg) == pytest.approx(kosten)
+    assert kigw.aufteilen(kosten, 0.5, []) == [kosten]
+
+
+def test_abrechnung_nach_lehrkraft(umgebung, monkeypatch):
+    import datetime as dt
+    tag, frueher = dt.date(2026, 12, 14), dt.date(2026, 12, 10)
+    kigw.json_schreiben(kigw.tagebuch_pfad(tag), {"2026-12-14": {
+        "f": {"f-1": ["Web", "Theo Lehrer"]},
+        "a": {"azubi-1": ["fi23a", "f-1", 0.5], "azubi-2": ["fi23a", "f-1", 0.5], "azubi-3": ["fi23b", "f-1", 0.5]},
+        "e": {"azubi-1": [["Petra Beispiel", 0.5]], "azubi-2": [["Petra Beispiel", 0.5]]}}})
+    kigw.json_schreiben(kigw.STATE, {"f-alt": {"team_id": "t-alt", "info": {"titel": "Alt", "lehrkraefte": ["Max"],
+                                                                           "klassen": ["fi23a"]}}})
+    monkeypatch.setattr(kigw, "sql", lambda *a: [
+        ("t-az", "Azubis", "azubi-1", tag, 4, 100, 0.9), ("t-az", "Azubis", "azubi-2", tag, 1, 10, 0.2),
+        ("t-alt", "f-alt", "f-alt-1", frueher, 2, 20, 0.1), ("t-lk", "Lehrkräfte", "lehrkraefte-1", tag, 3, 30, 0.3),
+        ("", "", "azubi-1", frueher, 1, 5, 0.05)])
+    erg = kigw.monatsabrechnung("kiweb", dt.date(2026, 12, 1))
+    kurz = {(p["klassen"], p["lehrkraefte"], p["projekt"]): (p["azubis"], p["anfragen"], round(p["kosten"], 4), p.get("budget"))
+            for p in erg}
+    assert kurz == {("fi23a", "Theo Lehrer", "Web"): (2, 5, 0.7, 1.0), ("fi23a", "Petra Beispiel", "Web"): (1, 0, 0.4, 1.0),
+                    ("fi23b", "Theo Lehrer", "Web"): (0, 0, 0, 0.5), ("fi23a", "Max", "Alt"): (1, 2, 0.1, None),
+                    ("", "", "Lehrkräfte"): (1, 3, 0.3, None), ("", "", "ohne Freigabe (IT, Tests)"): (1, 1, 0.05, None)}
+    assert sum(p["kosten"] for p in erg) == pytest.approx(0.9 + 0.2 + 0.1 + 0.3 + 0.05)      # Summe stimmt immer
+    (petra,) = [p for p in erg if p["lehrkraefte"] == "Petra Beispiel"]
+    (e,) = petra["einzeln"]
+    assert (e["tag"], e["aktion"], e["azubis"], e["budget"], round(e["kosten"], 4)) == ("2026-12-14", "erhöht", 2, 1.0, 0.4)
+    assert "azubi-" not in json.dumps(erg)                    # auch keine Pseudonyme im Archiv

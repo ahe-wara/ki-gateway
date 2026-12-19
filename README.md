@@ -7,9 +7,10 @@ Alles Einstellbare geht im Browser. Nur die Erstinstallation ist ein Befehl.
 > (eine Schule, ein Server). Rückmeldungen über die Issues sind willkommen.
 
 **Was es macht:** Eine Lehrkraft legt im Gateway eine Freigabe an: Klassen wählen, Titel, Tage im Kalender, Tagesbudget.
-Das Gateway erzeugt für jede Person einen eigenen API-Key, gültig nur an diesen Tagen. Die
-Azubis holen ihn selbst im Gateway ab (Anmeldung mit dem linuxmuster-Konto, Seite „Mein KI-Zugang“). Die Azubis nutzen ihn in jedem Werkzeug, das die OpenAI-API spricht.
-Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Freigabe sind dabei.
+Jeder Azubi hat einen eigenen API-Key, der nur an freigegebenen Tagen und nur bis zum Tagesbudget funktioniert. Die
+Azubis holen ihn einmal selbst im Gateway ab (Anmeldung mit dem linuxmuster-Konto, Seite „Mein KI-Zugang“) und nutzen ihn in jedem Werkzeug,
+das die OpenAI-API spricht. Pro Klasse und Tag gibt es eine Freigabe: Mehrere Lehrkräfte können das Budget nicht versehentlich vervielfachen.
+Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Klasse und Lehrkraft sind dabei.
 
 **Voraussetzungen:** linuxmuster.net 7.x (LDAPS, sophomorix), ein Ubuntu-24.04-Server im Schulnetz,
 ein Vertrag mit einem KI-Anbieter (oder ein eigener Ollama/vLLM-Server).
@@ -45,7 +46,9 @@ die Abholung läuft jetzt über Port 2222 statt 22.
 ## 2. Einrichten im Browser
 
 Bilder der Oberfläche: [Einstellungen](docs/einstellungen.png), [System](docs/system.png), [Mein KI-Zugang (Azubis)](docs/mein-ki-zugang.png),
-[Neue Freigabe](docs/freigabe-neu.png), [Freigabe mit Kalender](docs/freigabe.png), [Verbrauch und Budget](docs/freigabe-budget.png).
+[Neue Freigabe](docs/freigabe-neu.png), [Freigabe mit Kalender](docs/freigabe.png), [Verbrauch und Budget](docs/freigabe-budget.png),
+[Klasse heute](docs/klasse.png),
+[Abrechnung](docs/abrechnung.png).
 
 Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode eingeben. Der Assistent hat sechs Schritte:
 
@@ -76,12 +79,20 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
   Mehrere Klassen sind möglich; einzelne Azubis lassen sich dazunehmen oder abwählen. Für eine AG keine Klasse wählen.
   Auf der Seite der Freigabe: Kalender, Verbrauch mit Klarnamen, Budget für heute erhöhen, Titel/Klassen/Budget ändern, beenden.
   Jede Lehrkraft sieht nur ihre eigenen Freigaben; jede Änderung steht mit ihrem Namen im Protokoll.
+- **Eine Freigabe pro Klasse und Tag:** Wer zuerst freigibt, legt das Tagesbudget fest. Im Kalender der anderen ist der Tag schraffiert
+  („schon freigegeben von …“); die Keys funktionieren an dem Tag ja schon. Entfernt die erste Lehrkraft den Tag, ist er wieder frei.
+- **Budget erhöhen:** für einzelne Azubis oder die ganze Klasse, gilt nur heute, zusammen höchstens bis zur Obergrenze (Vorgabe 4 € pro
+  Azubi und Tag). Das können auch Lehrkräfte, die nicht selbst freigegeben haben: Startseite → „Klassen heute“. Namen und Verbrauch
+  einzelner Azubis sieht nur, wer die Klasse heute freigegeben hat oder in linuxmuster in der Klasse eingeschrieben ist; alle anderen
+  können nur für die ganze Klasse erhöhen.
 - **Azubis** melden sich wenige Sekunden später unter `https://<hostname>/` mit ihrem linuxmuster-Konto an und sehen unter
-  **„Mein KI-Zugang“** pro Freigabe: freigegebene Tage, Budget heute, API-Adresse, Modell und Beispiele (curl, Python, VS Code).
+  **„Mein KI-Zugang“** ihren Key (einer für alle Freigaben, er bleibt gleich), freigegebene Tage, Budget heute, API-Adresse, Modell und Beispiele (curl, Python, VS Code).
   „Key anzeigen“ zeigt den Key genau einmal (Kopieren, als .txt herunterladen); danach erscheint er nur noch maskiert (`sk-…abcd`).
   Verloren: „Neuen Key erzeugen“, der alte ist sofort gesperrt, Budget und Verbrauch von heute bleiben (höchstens 5 neue Keys pro Tag).
-  Mit der Option „Home-Laufwerk“ liegt zusätzlich `KI-Zugang-<kennung>.txt` im Home.
-- **Abrechnung** (Admins und Abrechnung-Konten): Kosten pro Monat und Freigabe mit Lehrkraft und Klassen, CSV für Excel.
+  Mit der Option „Home-Laufwerk“ liegt zusätzlich `KI-Zugang-azubis.txt` im Home.
+- **Abrechnung** (Admins und Abrechnung-Konten): pro Monat nach Klasse und Lehrkraft, aufklappbar nach Tagen: Wer hat
+  wie viel freigegeben oder erhöht, und was davon wurde verbraucht. Bis zum Budget der Freigabe zählt der Verbrauch zur freigebenden
+  Lehrkraft, darüber zu der, die erhöht hat. Keine Namen von Azubis, CSV für Excel.
 - **Lehrkräfte-Keys**: unter „Mein KI-Zugang“ (mit Option Home-Laufwerk auch als `KI-Zugang-lehrkraefte.txt`), gilt jeden Tag, Monatsbudget.
 
 ### Abgleich mit linuxmuster
@@ -92,18 +103,19 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
 | stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren |
 | sofort | Azubis einer Klasse, die neu in einer Freigabe steckt |
 
-Tage, Budgets und Deckel steuert das Gateway jede Minute ohne linuxmuster. Gespeichert werden nur Azubis laufender Freigaben.
+Tage, Budgets und Deckel steuert das Gateway jede Minute ohne linuxmuster. Namen und Klassen speichert das Gateway nur
+von Azubis laufender Freigaben. Anmeldename und Pseudonym des Keys bleiben, damit der Key derselbe bleibt; nach einem Jahr ohne Freigabe werden
+Key und Zuordnung gelöscht.
 
-- **Klassenwechsel:** Der Azubi verlässt die Freigabe beim nächsten Abgleich (Key gesperrt) und kommt in Freigaben der neuen
-  Klasse dazu. Einzeln dazugenommene Azubis bleiben.
+- **Klassenwechsel:** Ab dem nächsten Abgleich gelten für den Azubi die Freigaben der neuen Klasse, der Key bleibt. Einzeln dazugenommene Azubis bleiben.
 - **Klasse gelöscht, umbenannt oder leer:** Die bisherigen Azubis bleiben in der Freigabe, die Lehrkraft sieht einen Hinweis
   und wählt bei Bedarf die neue Klasse.
 - **linuxmuster nicht erreichbar oder Antwort leer:** Der letzte Stand gilt weiter, niemand wird gesperrt. Die Seite „System“
   zeigt die Störung, neuer Versuch alle 5 Minuten.
 - **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren warten, bis ein Admin sie unter „System“ bestätigt.
 
-Laufende `p_ki_`-Projekte aus Versionen bis 1.0.0-rc3 laufen nach dem Update als Freigabe bis zu ihrem letzten Tag weiter,
-mit denselben Keys. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` wertet das Gateway nicht mehr aus.
+Laufende `p_ki_`-Projekte aus Versionen bis 1.0.0-rc3 laufen nach dem Update als Freigabe bis zu ihrem letzten Tag weiter.
+**Beim Update auf 1.0.0-rc5 bekommt jeder Azubi einmal einen neuen Key** (bisher einer je Freigabe), abzuholen unter „Mein KI-Zugang“. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` wertet das Gateway nicht mehr aus.
 
 API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus „Mein KI-Zugang“. Nur `/v1` ist von außen erreichbar.
 

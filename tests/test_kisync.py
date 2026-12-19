@@ -98,7 +98,8 @@ def webdaten(**teile):
 
 def freigabe(i, tage, klassen=(), dazu=(), ohne=(), **mehr):
     webdaten(freigaben={i: {"titel": "Webprojekt", "lehrkraefte": ["tlehrer"], "lehrkraft": "Vor Tlehrer",
-                            "klassen": list(klassen), "dazu": list(dazu), "ohne": list(ohne), **mehr}},
+                            "klassen": list(klassen), "dazu": list(dazu), "ohne": list(ohne),
+                            "angelegt": "2026-12-01", **mehr}},
              termine={i: [t.isoformat() for t in tage]})
     return i
 
@@ -107,8 +108,16 @@ def state(projekt):
     return json.load(open(kigw.STATE))[projekt]
 
 
-def datei(projekt, sam):
-    p = os.path.join(kigw.KEYDIR, projekt, f"{sam}.txt")
+def keys():
+    return json.load(open(kigw.AZUBIS))["keys"]
+
+
+def tok(sam):
+    return {"key": keys()[sam]["token"]}
+
+
+def datei(sam, ordner="azubis"):
+    p = os.path.join(kigw.KEYDIR, ordner, f"{sam}.txt")
     return open(p).read() if os.path.exists(p) else None
 
 
@@ -132,21 +141,23 @@ def test_ohne_abgeschlossene_einrichtung_passiert_nichts(lauf, projekt, heute):
     assert not os.path.exists(kigw.STATE)
 
 
-def test_neue_freigabe_bekommt_team_und_keys(lauf, projekt, heute):
+def test_freigabe_gibt_jedem_azubi_einen_key(lauf, projekt, heute):
     api = lauf(heute)
     (team,) = api.pfade("/team/new")
-    assert team["team_alias"] == projekt and team["models"] == ["schul-modell", "qwen-test"]
-    keys = api.pfade("/key/generate")
-    assert len(keys) == 2
-    for k in keys:
+    assert team["team_alias"] == "Azubis" and team["models"] == ["schul-modell", "qwen-test"]
+    neu = api.pfade("/key/generate")
+    assert len(neu) == 2
+    for k in neu:
         assert k["max_budget"] == 0.5 and k["budget_duration"] == "1d" and k["rpm_limit"] == 10
         assert k["models"] == ["schul-modell", "qwen-test"] and k["team_id"] == "team-1"
-        assert "anna" not in k["key_alias"] and "ben" not in k["key_alias"]      # Anbieter sieht keine Namen
-    assert api.pfade("/team/unblock") == [{"team_id": "team-1"}]
-    text = datei(projekt, "anna")
-    assert "https://ki.schule.test/v1" in text and "sk-f-test-" in text and "Webprojekt" in text and "14.12.2026, 15.12.2026" in text
-    assert oct(os.stat(os.path.join(kigw.KEYDIR, projekt, "anna.txt")).st_mode & 0o777) == "0o640"
-    assert datei(projekt, "cem") is None
+        assert k["key_alias"].startswith("azubi-") and "anna" not in k["key_alias"] and "ben" not in k["key_alias"]
+    assert api.pfade("/team/unblock") == [{"team_id": "team-1"}] and api.pfade("/key/block") == []
+    text = datei("anna")
+    assert "https://ki.schule.test/v1" in text and "sk-azubi-" in text and "14.12.2026, 15.12.2026" in text
+    assert oct(os.stat(os.path.join(kigw.KEYDIR, "azubis", "anna.txt")).st_mode & 0o777) == "0o640"
+    assert datei("cem") is None
+    assert keys()["anna"]["heute"] == {"datum": "2026-12-14", "aktiv": True, "grund": "Termin", "freigabe": "f-test",
+                                       "titel": "Webprojekt", "lehrkraft": "Vor Tlehrer"}
 
 
 def test_zweiter_lauf_aendert_nichts(lauf, projekt, heute):
@@ -154,31 +165,61 @@ def test_zweiter_lauf_aendert_nichts(lauf, projekt, heute):
     assert lauf(heute).aufrufe == []
 
 
-def test_nach_der_laufzeit_wird_gesperrt(lauf, projekt, heute):
+def test_gleicher_key_ueber_mehrere_freigaben(lauf, projekt, heute):
+    """Kern von 1.0.0-rc5: kein zweiter Key, kein zweites Budget."""
+    lauf(heute)
+    vorher = keys()["anna"]["token"]
+    freigabe("f-zwei", [heute, heute + dt.timedelta(days=7)], ["fi23a"], lehrkraft="Vor Mueller", budget=3,
+             angelegt="2026-12-02")
+    assert lauf(heute).aufrufe == [] and keys()["anna"]["heute"]["freigabe"] == "f-test"      # heute war f-test zuerst
+    api = lauf(heute + dt.timedelta(days=7))
+    assert api.pfade("/key/generate") == [] and {u["max_budget"] for u in api.pfade("/key/update")} == {3.0}
+    assert keys()["anna"]["token"] == vorher and keys()["anna"]["heute"]["lehrkraft"] == "Vor Mueller"
+
+
+def test_nur_an_freigegebenen_tagen_offen(lauf, projekt, heute):
     lauf(heute)
     assert lauf(heute + dt.timedelta(days=1)).aufrufe == []
     api = lauf(heute + dt.timedelta(days=2))
-    assert api.pfade("/team/block") == [{"team_id": "team-1"}]
-    assert state(projekt)["team_gesperrt"] is True
+    assert sorted(b["key"] for b in api.pfade("/key/block")) == sorted(keys()[s]["token"] for s in ("anna", "ben"))
+    assert keys()["anna"]["heute"]["aktiv"] is False and datei("anna") is None
 
 
 def test_neue_tage_im_kalender_geben_wieder_frei(lauf, projekt, heute):
     spaeter = heute + dt.timedelta(days=7)
     lauf(heute)
     webdaten(termine={projekt: [spaeter.isoformat()]})
-    assert lauf(heute).pfade("/team/block") == [{"team_id": "team-1"}]
-    assert lauf(spaeter).pfade("/team/unblock") == [{"team_id": "team-1"}]
+    assert len(lauf(heute).pfade("/key/block")) == 2
+    assert len(lauf(spaeter).pfade("/key/unblock")) == 2
+
+
+def test_key_vor_dem_ersten_tag_ist_zu(lauf, personen, heute):
+    freigabe("f-x", [heute + dt.timedelta(days=3)], ["fi23a"])
+    api = lauf(heute)
+    assert len(api.pfade("/key/generate")) == len(api.pfade("/key/block")) == 2
+    assert keys()["anna"]["gesperrt"] and keys()["anna"]["tage"] == ["2026-12-17"]
 
 
 def test_azubi_abwaehlen_und_wieder_dazu(lauf, projekt, ldap, heute):
     lauf(heute)
     webdaten(freigaben={projekt: {"titel": "x", "klassen": ["fi23a"], "ohne": ["ben"]}})
-    api = lauf(heute)
-    (block,) = api.pfade("/key/block")
-    assert block["key"] == state(projekt)["azubis"]["ben"]["token"] == kigw.key_token(state(projekt)["azubis"]["ben"]["key"])
-    assert datei(projekt, "ben") is None and datei(projekt, "anna")
+    (block,) = lauf(heute).pfade("/key/block")
+    assert block == tok("ben") and datei("ben") is None and datei("anna")
     webdaten(freigaben={projekt: {"titel": "x", "klassen": ["fi23a"]}})
     assert lauf(heute).pfade("/key/unblock") == [block] and ldap.filter == []
+
+
+def test_ag_oeffnet_nur_die_uebrigen(lauf, projekt, ldap, heute):
+    """Anna ist heute über ihre Klasse frei: Sie bleibt dort, die AG gibt nur Dora und an weiteren Tagen auch Anna frei."""
+    ldap.person("dora", klasse="fi23c")
+    morgen, spaeter = heute + dt.timedelta(days=1), heute + dt.timedelta(days=2)
+    freigabe("f-ag", [heute, spaeter], [], dazu=["anna", "dora"], budget=1.5, angelegt="2026-11-01")
+    webdaten(termine={projekt: [heute.isoformat(), morgen.isoformat()]})
+    lauf(heute)
+    assert {s: k["heute"]["freigabe"] for s, k in keys().items()} == {"anna": "f-test", "ben": "f-test", "dora": "f-ag"}
+    assert keys()["anna"]["max_budget"] == 0.5 and keys()["dora"]["max_budget"] == 1.5
+    lauf(spaeter)
+    assert keys()["anna"]["heute"]["freigabe"] == "f-ag" and keys()["anna"]["max_budget"] == 1.5 and keys()["ben"]["gesperrt"]
 
 
 def test_mehrere_klassen_und_einzelne_azubis(lauf, personen, ldap, heute):
@@ -187,11 +228,23 @@ def test_mehrere_klassen_und_einzelne_azubis(lauf, personen, ldap, heute):
     lauf(heute)
     freigabe("f-ag", [heute], ["fi23a", "fi23b"], dazu=["dora"], ohne=["ben"], budget=1.5)
     api = lauf(heute)
-    assert set(state("f-ag")["azubis"]) == {"anna", "cem", "dora"}
+    assert set(keys()) == {"anna", "cem", "dora"}
     assert {k["max_budget"] for k in api.pfade("/key/generate")} == {1.5}
-    assert state("f-ag")["info"] == {"titel": "Webprojekt", "lehrkraefte": ["Vor Tlehrer"],
-                                     "klassen": ["fi23a", "fi23b", "fi23c"]}
-    assert "1,50 Euro" in datei("f-ag", "dora")
+    assert "1,50 Euro" in datei("dora")
+
+
+def test_zuerst_freigegeben_gilt_und_rueckt_nach(umgebung, heute):
+    tage = [heute, heute + dt.timedelta(days=1)]
+    freigabe("f-a", tage, ["fi23a", "fi23b"], angelegt="2026-12-05")
+    freigabe("f-b", tage, ["fi23a"], angelegt="2026-12-01")
+    web = json.load(open(kigw.WEBDATA))
+    t0, t1 = (t.isoformat() for t in tage)
+    assert kigw.belegung(web, heute) == {"fi23a": {t0: "f-b", t1: "f-b"}, "fi23b": {t0: "f-a", t1: "f-a"}}
+    web["klassentage"] = {"fi23a": {t0: "f-a", t1: "f-a"}}                    # f-a war nachweislich zuerst da
+    assert kigw.belegung(web, heute)["fi23a"] == {t0: "f-a", t1: "f-a"}
+    web["termine"]["f-a"] = [t0]                                              # gibt den zweiten Tag zurück
+    assert kigw.belegung(web, heute)["fi23a"] == {t0: "f-a", t1: "f-b"}
+    assert kigw.belegung(web, tage[1])["fi23a"] == {t1: "f-b"}                # vergangene Tage fallen weg
 
 
 def test_budget_hoechstens_bis_zur_obergrenze(lauf, personen, heute):
@@ -199,19 +252,12 @@ def test_budget_hoechstens_bis_zur_obergrenze(lauf, personen, heute):
     assert {k["max_budget"] for k in lauf(heute).pfade("/key/generate")} == {4.0}
 
 
-def test_unsichere_kennung_wird_ignoriert(lauf, personen, heute):
-    freigabe("f-../../etc", [heute], ["fi23a"])
-    assert lauf(heute).aufrufe == []
-    assert os.listdir(kigw.KEYDIR) == ["lehrkraefte"]
-
-
-def test_tagesdeckel_der_schule_sperrt_alle_freigaben(lauf, projekt, heute):
+def test_tagesdeckel_der_schule_sperrt_alle_azubis(lauf, projekt, heute):
     lauf(heute)
     api = lauf(heute, tag=15.0, woche=15.0)
-    assert api.pfade("/team/block") == [{"team_id": "team-1"}]
-    d = json.load(open(kigw.DECKEL))
-    assert "Tagesdeckel" in d["gesperrt"]
-    assert lauf(heute, tag=1.0, woche=1.0).pfade("/team/unblock") == [{"team_id": "team-1"}]
+    assert api.aufrufe == [("/team/block", {"team_id": "team-1"})]
+    assert "Tagesdeckel" in json.load(open(kigw.DECKEL))["gesperrt"] and "Tagesdeckel" in keys()["anna"]["heute"]["grund"]
+    assert lauf(heute, tag=1.0, woche=1.0).aufrufe == [("/team/unblock", {"team_id": "team-1"})]
 
 
 def test_wochendeckel(lauf, projekt, heute):
@@ -228,12 +274,26 @@ def test_deckel_null_bedeutet_kein_deckel(lauf, projekt, heute):
 
 def test_budget_erhoehung_gilt_nur_heute(lauf, projekt, heute):
     lauf(heute)
-    webdaten(erhoehungen={projekt: {"anna": {"datum": heute.isoformat(), "budget": 1.0}}})
+    um = lambda x, name: {"von": name.lower(), "name": name, "um": x}
+    webdaten(erhoeht={heute.isoformat(): {"anna": [um(0.5, "Petra"), um(1.0, "Theo")], "ben": [um(9.0, "Petra")]}})
     api = lauf(heute)
-    (upd,) = api.pfade("/key/update")
-    assert upd["max_budget"] == 1.0 and upd["key"] == state(projekt)["azubis"]["anna"]["token"]
-    (upd,) = lauf(heute + dt.timedelta(days=1)).pfade("/key/update")
-    assert upd["max_budget"] == 0.5
+    assert {u["key"]: u["max_budget"] for u in api.pfade("/key/update")} == {tok("anna")["key"]: 2.0, tok("ben")["key"]: 4.0}
+    assert {u["max_budget"] for u in lauf(heute + dt.timedelta(days=1)).pfade("/key/update")} == {0.5}
+
+
+def test_tagebuch_fuer_die_abrechnung(lauf, projekt, heute):
+    webdaten(erhoeht={heute.isoformat(): {"anna": [{"von": "petra", "name": "Petra Beispiel", "um": 0.5}]}})
+    lauf(heute)
+    b = kigw.lade_tagebuch(heute)
+    anna, ben = keys()["anna"]["alias"], keys()["ben"]["alias"]
+    eintrag = {"f": {"f-test": ["Webprojekt", "Vor Tlehrer"]}, "e": {anna: [["Petra Beispiel", 0.5]]},
+               "a": {anna: ["fi23a", "f-test", 0.5], ben: ["fi23a", "f-test", 0.5]}}
+    assert b == {"2026-12-14": eintrag} and "anna" not in json.dumps(b)
+    webdaten(termine={projekt: []})                           # Tag zurückgegeben: Nutzung bis dahin bleibt zugeordnet
+    lauf(heute)
+    assert kigw.lade_tagebuch(heute) == b
+    lauf(heute + dt.timedelta(days=1))
+    assert kigw.lade_tagebuch(heute) == b                     # Tage ohne Freigabe stehen nicht darin
 
 
 def test_geaenderte_einstellungen_werden_auf_bestehende_keys_uebertragen(lauf, projekt, heute):
@@ -242,21 +302,24 @@ def test_geaenderte_einstellungen_werden_auf_bestehende_keys_uebertragen(lauf, p
     api = lauf(heute)
     assert api.pfade("/team/update") == [{"team_id": "team-1", "models": ["schul-modell", "qwen-test", "gross"]}]
     assert {u["rpm_limit"] for u in api.pfade("/key/update")} == {5}
-    assert "gross" in datei(projekt, "anna")
+    assert "gross" in datei("anna")
 
 
 def test_probelauf_aendert_nichts(lauf, projekt, heute):
     api = lauf(heute, probelauf=True)
     assert api.aufrufe                                   # zeigt an, was passieren würde
-    assert not os.path.exists(kigw.STATE) and not os.path.exists(os.path.join(kigw.KEYDIR, projekt))
+    assert not os.path.exists(kigw.AZUBIS) and not os.path.exists(os.path.join(kigw.KEYDIR, "azubis"))
+    assert kigw.lade_tagebuch(heute) == {}
 
 
-def test_abrechnungsinfo_bleibt_nach_dem_ende(lauf, projekt, heute):
+def test_key_wird_nach_einem_jahr_ohne_freigabe_vergessen(lauf, projekt, heute):
     lauf(heute)
-    lauf(heute + dt.timedelta(days=9))
-    info = state(projekt)["info"]
-    assert info == {"titel": "Webprojekt", "klassen": ["fi23a"], "lehrkraefte": ["Vor Tlehrer"]}
-    assert verz()["azubis"] == {} and os.listdir(os.path.join(kigw.KEYDIR, projekt)) == []
+    ende = heute + dt.timedelta(days=1)
+    lauf(ende)
+    assert lauf(ende + dt.timedelta(days=365)).pfade("/key/delete") == [] and set(keys()) == {"anna", "ben"}
+    token = tok("anna")["key"]
+    api = lauf(ende + dt.timedelta(days=366))
+    assert {"keys": [token]} in api.pfade("/key/delete") and keys() == {} and verz()["azubis"] == {}
 
 
 # ---------------------------------------------------------------- Abgleich mit linuxmuster
@@ -296,7 +359,7 @@ def test_knopf_und_neue_klasse_wirken_sofort(lauf, projekt, ldap, heute):
     lauf(heute)
     assert ldap.filter == []                                  # ein Klick, ein Abgleich
     freigabe(projekt, [heute], ["fi23a", "fi23b"])
-    assert len(lauf(heute).pfade("/key/generate")) == 1 and "cem" in state(projekt)["azubis"]
+    assert len(lauf(heute).pfade("/key/generate")) == 1 and "cem" in keys()
 
 
 @pytest.mark.parametrize("aenderung", [{"status": "L"}, {"uac": 514}, None])
@@ -304,7 +367,7 @@ def test_gesperrtes_oder_geloeschtes_konto(lauf, projekt, ldap, heute, aenderung
     lauf(heute)
     ldap.benutzer["ben"].update(aenderung) if aenderung else ldap.benutzer.pop("ben")
     lauf.spaeter(1)
-    assert lauf(heute).pfade("/key/block") == [{"key": state(projekt)["azubis"]["ben"]["token"]}]
+    assert lauf(heute).pfade("/key/block") == [tok("ben")]
     ldap.person("ben", klasse="fi23a")
     lauf.spaeter(1)
     assert len(lauf(heute).pfade("/key/unblock")) == 1
@@ -318,7 +381,7 @@ def test_linuxmuster_gestoert_sperrt_niemanden(lauf, projekt, ldap, heute, art):
     assert lauf(heute).aufrufe == []
     assert verz()["fehler"]["seit"] == "15.12.2026 08:00" and len(verz()["azubis"]) == 2
     assert lauf(heute).aufrufe == [] and ldap.filter == []    # erst nach fünf Minuten wieder versuchen
-    assert lauf(heute + dt.timedelta(days=2)).pfade("/team/block")       # Tage gelten auch ohne linuxmuster
+    assert lauf(heute + dt.timedelta(days=2)).pfade("/key/block")        # Tage gelten auch ohne linuxmuster
     ldap.kaputt = None
     lauf.spaeter(0.1)
     lauf(heute)
@@ -336,7 +399,7 @@ def test_fehler_gibt_die_sperre_sofort_frei(lauf, projekt, heute, monkeypatch):
     lauf(heute)
     webdaten(termine={projekt: []})
     lauf(heute)
-    assert state(projekt)["heute"]["grund"] == "beendet"
+    assert len(gemerkt) == 1 and keys() == {}                 # zweiter Lauf kam durch
 
 
 def test_abbruch_vergisst_keine_angelegten_keys(lauf, projekt, heute, monkeypatch):
@@ -357,7 +420,7 @@ def test_abbruch_vergisst_keine_angelegten_keys(lauf, projekt, heute, monkeypatc
 def test_neue_freigabe_wartet_auf_linuxmuster(lauf, personen, ldap, heute):
     ldap.kaputt = "weg"
     freigabe("f-x", [heute], ["fi23a"])
-    assert lauf(heute).aufrufe == [] and "geladen" in state("f-x")["heute"]["grund"]
+    assert lauf(heute).aufrufe == [] and keys() == {}
     ldap.kaputt = None
     lauf.spaeter(0.1)
     assert len(lauf(heute).pfade("/key/generate")) == 2
@@ -379,16 +442,15 @@ def test_viele_fehlende_konten_werden_zurueckgestellt(lauf, projekt, ldap, heute
     assert len(lauf(heute).pfade("/key/block")) == 6 and verz()["zurueckgestellt"] == {}
 
 
-def test_klassenwechsel(lauf, projekt, ldap, heute):
-    freigabe("f-b", [heute], ["fi23b"])
-    freigabe("f-einzeln", [heute], [], dazu=["ben"])
+def test_klassenwechsel_behaelt_den_key(lauf, projekt, ldap, heute):
+    freigabe("f-b", [heute], ["fi23b"], budget=2)
     lauf(heute)
+    vorher = tok("ben")
     ldap.benutzer["ben"]["klasse"] = "fi23b"
     lauf.spaeter(24)
     api = lauf(heute)
-    assert api.pfade("/key/block") == [{"key": state(projekt)["azubis"]["ben"]["token"]}]
-    assert [k["metadata"]["projekt"] for k in api.pfade("/key/generate")] == ["f-b"]
-    assert state("f-einzeln")["azubis"]["ben"]["gesperrt"] is False
+    assert [p for p, _ in api.aufrufe] == ["/key/update"] and api.pfade("/key/update")[0]["max_budget"] == 2
+    assert tok("ben") == vorher and keys()["ben"]["heute"]["freigabe"] == "f-b"
 
 
 def test_klasse_umbenannt_azubis_bleiben(lauf, projekt, ldap, heute):
@@ -422,45 +484,59 @@ def altes_projekt(umgebung, personen, ldap, heute):
 
 
 def test_laufendes_projekt_geht_als_freigabe_weiter(lauf, altes_projekt, ldap, heute):
-    vorher = state(altes_projekt)["azubis"]
     api = lauf(heute)
-    assert api.aufrufe == [("/team/block", {"team_id": "team-vorbei"})]       # gleiche Keys, gleiches Team
-    assert state(altes_projekt)["azubis"] == vorher and state(altes_projekt)["team_id"] == "team-alt"
+    assert len(api.pfade("/key/generate")) == 3 and set(keys()) == {"anna", "ben", "cem"}
+    assert api.pfade("/team/block") == [{"team_id": "team-alt"}, {"team_id": "team-vorbei"}]      # alte Keys gelten nicht mehr
+    assert [p for p, _ in api.aufrufe].index("/team/block") > max(n for n, (p, _) in enumerate(api.aufrufe) if p == "/key/generate")
     (i, f), = kigw.lade_altprojekte().items()
     assert i == altes_projekt and f["tage"] == ["2026-12-13", "2026-12-14", "2026-12-15"]
     assert f["klassen"] == ["fi23a"] and f["dazu"] == ["cem"] and f["lehrkraefte"] == ["tlehrer"]
-    assert state(altes_projekt)["info"]["titel"] == altes_projekt
+    assert state(altes_projekt)["info"]["lehrkraefte"] == ["Vor Tlehrer"]                         # bleibt für die Abrechnung
     ldap.gruppe("p_ki_neu", projekt=True, admins=["tlehrer"], angelegt=heute, mitglieder=["fi23a"])
     lauf.spaeter(24)
-    assert lauf(heute).aufrufe == [] and "p_ki_neu" not in json.load(open(kigw.STATE))
-    assert lauf(dt.date(2026, 12, 16)).pfade("/team/block") == [{"team_id": "team-alt"}]
-    assert set(state(altes_projekt)["azubis"]) == {"anna", "ben", "cem", "weg"}
+    assert lauf(heute).aufrufe == [] and "p_ki_neu" not in kigw.lade_altprojekte()
+    assert len(lauf(dt.date(2026, 12, 16)).pfade("/key/block")) == 3
+
+
+def test_umstieg_von_rc4(lauf, projekt, heute):
+    """Freigabe aus 1.0.0-rc4 läuft weiter, die Keys je Freigabe werden durch einen Key je Azubi ersetzt."""
+    alt = {"alias": "f-test-1", "key": "sk-alt", "gesperrt": False}
+    kigw.json_schreiben(kigw.STATE, {"f-test": {"team_id": "team-alt", "team_gesperrt": False, "azubis": {"anna": alt},
+                                                "info": {"titel": "Webprojekt"}}})
+    os.makedirs(os.path.join(kigw.KEYDIR, "f-test"))
+    open(os.path.join(kigw.KEYDIR, "f-test", "anna.txt"), "w").write("alt")
+    webdaten(neue_keys={"f-test": {"anna": {"token": "a" * 64}}}, erhoehungen={"f-test": {}})
+    assert lauf(heute).pfade("/team/block") == [{"team_id": "team-alt"}]
+    assert "sk-alt" not in open(kigw.STATE).read() and state("f-test")["info"]["titel"] == "Webprojekt"
+    assert datei("anna", "f-test") is None and "sk-azubi-" in datei("anna")
+    assert lauf(heute).aufrufe == []
 
 
 def test_uebergang_mit_terminliste_und_kalender(lauf, altes_projekt, heute):
     (open(os.path.join(kigw.TERMINEDIR, "KI-Termine.csv"), "w").write("Projekt;Von;Bis\np_ki_test-3;20.12.2026;\n"))
     webdaten(termine={altes_projekt: ["2026-12-14"]})
     lauf(heute)
-    assert state(altes_projekt)["tage"] == ["2026-12-14", "2026-12-20"]
+    assert keys()["anna"]["tage"] == ["2026-12-14", "2026-12-20"]
     webdaten(freigaben={altes_projekt: {"tage_im_web": True}}, termine={altes_projekt: ["2026-12-21"]})
     lauf(heute)
-    assert state(altes_projekt)["tage"] == ["2026-12-21"]
+    assert keys()["anna"]["tage"] == ["2026-12-21"]
 
 
 def test_uebergang_ohne_linuxmuster_laesst_alles_laufen(lauf, altes_projekt, ldap, heute):
     ldap.kaputt = "weg"
-    assert lauf(heute).pfade("/key/block") == []
-    assert state(altes_projekt)["team_gesperrt"] is False and state(altes_projekt)["heute"]["aktiv"] is True
+    assert lauf(heute).aufrufe == [("/team/block", {"team_id": "team-vorbei"})]        # alte Keys laufen vorerst weiter
+    assert state(altes_projekt)["team_gesperrt"] is False
     ldap.kaputt = None
     lauf.spaeter(0.1)
-    assert lauf(heute).aufrufe == [] and kigw.lade_altprojekte()[altes_projekt]["klassen"] == ["fi23a"]
+    api = lauf(heute)
+    assert len(api.pfade("/key/generate")) == 3 and api.pfade("/team/block") == [{"team_id": "team-alt"}]
 
 
 def test_projekt_in_linuxmuster_geloescht(lauf, altes_projekt, ldap, heute):
     lauf(heute)
     del ldap.gruppen[altes_projekt]
     lauf.spaeter(1)
-    assert lauf(heute).pfade("/team/block") == [{"team_id": "team-alt"}]
+    assert len(lauf(heute).pfade("/key/block")) == 3
 
 
 # ---------------------------------------------------------------- Lehrkräfte
@@ -541,20 +617,19 @@ def test_letzter_lauf_fuer_die_systemseite(umgebung, monkeypatch):
 # ---------------------------------------------------------------- Abholen im Web statt Home-Laufwerk
 def test_ohne_home_kein_klartext_und_keine_dateien(lauf, projekt, heute):
     lauf(heute)                                   # mit Home-Laufwerk: Klartext und Datei
-    assert datei(projekt, "anna") and state(projekt)["azubis"]["anna"]["key"]
+    assert datei("anna") and keys()["anna"]["key"]
     einstellungen(lambda s: s["verteilung"].update(home=False))
     assert lauf(heute).aufrufe == []              # Umstellen ändert nichts an den Keys selbst
-    a = state(projekt)["azubis"]["anna"]
+    a = keys()["anna"]
     assert "key" not in a and a["token"] == kigw.key_token(f"sk-{a['alias']}") and a["maske"].startswith("sk-…")
-    assert datei(projekt, "anna") is None and "sk-" not in open(kigw.STATE).read().replace("sk-…", "")
-    assert state(projekt)["heute"]["aktiv"] is True and state(projekt)["tage"][0] == heute.isoformat()
+    assert datei("anna") is None and "sk-" not in open(kigw.AZUBIS).read().replace("sk-…", "")
 
 
 def test_neue_installation_ohne_home(lauf, projekt, heute):
     einstellungen(lambda s: s["verteilung"].update(home=None))
     assert kigw.lade_settings()["verteilung"]["home"] is False      # Assistent: Schritt Verteilung nicht erledigt
     lauf(heute)
-    assert "key" not in state(projekt)["azubis"]["anna"] and datei(projekt, "anna") is None
+    assert "key" not in keys()["anna"] and datei("anna") is None
     einstellungen(lambda s: s.update(erledigt=s["erledigt"] + ["verteilung"]) or s["verteilung"].update(home=None))
     assert kigw.lade_settings()["verteilung"]["home"] is True       # bestehende Installation mit Skript
 
@@ -562,12 +637,12 @@ def test_neue_installation_ohne_home(lauf, projekt, heute):
 def test_im_web_neu_erzeugter_key_wird_uebernommen(lauf, projekt, ldap, heute):
     lauf(heute)
     neu = {"token": "f" * 64, "maske": "sk-…wxyz"}
-    webdaten(neue_keys={projekt: {"anna": neu, "ben": {"token": "e" * 64}}})
+    webdaten(neue_keys={"azubis": {"anna": neu, "ben": {"token": "e" * 64}}})
     ldap.benutzer["ben"]["status"] = "L"
     lauf.spaeter(1)
     api = lauf(heute)
-    a = state(projekt)["azubis"]["anna"]
+    a = keys()["anna"]
     assert a["token"] == "f" * 64 and a["maske"] == "sk-…wxyz" and "key" not in a
-    assert "im Gateway abholen" in datei(projekt, "anna") and "sk-f-test" not in datei(projekt, "anna")
+    assert "im Gateway abholen" in datei("anna") and "sk-azubi" not in datei("anna")
     assert api.pfade("/key/block") == [{"key": "e" * 64}]          # ben: neuer Key gleich gesperrt
     assert lauf(heute).aufrufe == []

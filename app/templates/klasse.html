@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block inhalt %}
+<p><a href="{{ url_for('start') }}">← Meine Freigaben</a></p>
+<div class="karte"><h1>Klasse {{ k }}</h1>
+Heute: {% if f and deckel.gesperrt %}<span class="status aus">gesperrt</span> <span class="hinweis">{{ deckel.gesperrt }}</span>
+{% elif f %}<span class="status an">freigegeben</span> von {{ f.lehrkraft or '–' }} <span class="hinweis">({{ f.titel }}, {{ budget|euro }} € pro Azubi)</span>
+{% else %}<span class="status aus">nicht freigegeben</span>{% endif %}
+{% if tage %}<p class="hinweis">Freigegebene Tage: {% for t in tage[:12] %}{{ t.tag.strftime('%d.%m.') }} {{ t.lehrkraft }}{{ ', ' if not loop.last }}{% endfor %}{% if tage|length > 12 %} und {{ tage|length - 12 }} weitere{% endif %}</p>{% endif %}
+{% if not f %}<p><a class="knopf" href="{{ url_for('freigabe_neu') }}">Neue Freigabe</a></p>{% endif %}</div>
+{% if anzahl %}<div class="karte"><h2>Budget für heute</h2>
+<p class="hinweis">Heute freigegeben: {{ anzahl }} Azubis. Erhöhen gilt nur für heute, zusammen höchstens bis {{ A.max_tagesbudget|euro }} € pro Azubi.
+In der Abrechnung steht, wer erhöht hat.</p>
+{% if namen %}<table class="liste"><tr><th>Name</th><th>Verbrauch heute</th><th></th></tr>
+{% for a in azubis %}<tr><td>{{ a.name }}</td><td>{% include "_verbrauch.html" %}</td><td style="text-align:right">{% if a.budget < A.max_tagesbudget and not deckel.gesperrt %}
+<form method="post" action="{{ url_for('klasse_budget', k=k) }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="knopf klein" name="sam" value="{{ a.sam }}">+{{ A.schritt|euro }} €</button></form>{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p>Namen und Verbrauch sehen nur Lehrkräfte, die in linuxmuster in dieser Klasse eingeschrieben sind oder sie heute freigegeben haben.</p>{% endif %}
+<form method="post" action="{{ url_for('klasse_budget', k=k) }}" style="margin-top:.8rem"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="knopf hell" name="sam" value="*alle*" {% if deckel.gesperrt %}disabled{% endif %}>Alle +{{ A.schritt|euro }} € für heute</button></form></div>{% endif %}
+{% endblock %}

@@ -106,15 +106,21 @@ def lade_json(pfad):
 def lade_web():
     d = lade_json(kigw.WEBDATA)
     d.setdefault("termine", {})
-    d.setdefault("erhoehungen", {})
     return d
 
 
 def aendere_web(fn):
+    """web.json ändern. Danach steht unter "klassentage" fest, wer welche Klasse an welchem Tag zuerst freigegeben hat."""
     def wrap(d):
+        heute = dt.date.today()
         d.setdefault("termine", {})
-        d.setdefault("erhoehungen", {})
-        return fn(d)
+        if "klassentage" not in d:                # Umstieg von 1.0.0-rc4 (Keys je Freigabe)
+            d.pop("erhoehungen", None)
+            d["neue_keys"] = {k: v for k, v in d.get("neue_keys", {}).items() if k == "lehrkraefte"}
+            d["klassentage"] = kigw.belegung(d, heute)
+        erg = fn(d)
+        d["klassentage"] = kigw.belegung(d, heute)
+        return erg
     return kigw.aendere_json(kigw.WEBDATA, wrap)
 
 
@@ -827,16 +833,21 @@ def start():
         return redirect(url_for("mein_zugang"))
     if not session.get("lehrkraft"):
         return redirect(url_for("abrechnung") if session.get("abrechnung") else url_for("system"))
-    heute, web, st = dt.date.today(), lade_web(), lade_json(kigw.STATE)
+    heute, web, V = dt.date.today(), lade_web(), verzeichnis.laden()
     laufend, beendet = [], []
     for i, f in meine_freigaben().items():
         tage = sorted(kigw.freigabe_tage(web, i, f))
         kommend = [t for t in tage if t >= heute]
         z = {"id": i, "titel": f.get("titel") or i, "klassen": f.get("klassen", []), "einzeln": len(f.get("dazu", [])),
              "kommend": kommend, "letzter": tage[-1] if tage else None,
-             "azubis": sum(not a.get("gesperrt") for a in st.get(i, {}).get("azubis", {}).values())}
+             "azubis": len(verzeichnis.mitglieder(V, f)) if kommend else 0}
         (laufend if kommend else beendet).append(z)
-    return render_template("liste.html", laufend=sorted(laufend, key=lambda z: (z["kommend"][0], z["titel"])), heute=heute,
+    fg, tag = kigw.freigaben(web), heute.isoformat()
+    heute_frei = [{"klasse": k, "lehrkraft": fg[t[tag]].get("lehrkraft") or "–", "titel": fg[t[tag]].get("titel") or t[tag]}
+                  for k, t in sorted(kigw.belegung(web, heute).items())
+                  if tag in t and session["user"] in V["klassen"].get(k, {}).get("lehrkraefte", [])]
+    return render_template("liste.html", heute_frei=heute_frei, alle_klassen=sorted(V["klassen"]), heute=heute,
+                           laufend=sorted(laufend, key=lambda z: (z["kommend"][0], z["titel"])),
                            beendet=sorted(beendet, key=lambda z: (z["letzter"] or dt.date.min, z["id"]), reverse=True))
 
 
@@ -861,12 +872,37 @@ def zeitraum(f, heute):
     return {t.isoformat() for t in alle if t >= von and t.weekday() in wt}
 
 
+def belegte_tage_weglassen(web, f, tage, i=None):
+    """Tage weglassen, an denen schon alle Klassen der Freigabe vergeben sind: (übrige Tage, Meldung).
+    Teilweise belegte Tage bleiben: Die Freigabe gilt dann für die übrigen Klassen."""
+    heute, fg = dt.date.today(), kigw.freigaben(web)
+    bel, frei, texte = kigw.belegung(web, heute), [], {True: [], False: []}
+    for t in sorted(tage):
+        wer = kigw.belegt_von(bel, fg, f.get("klassen", []), t, i)
+        voll = bool(wer) and len(wer) == len(f["klassen"]) and not f.get("dazu")
+        if not voll:
+            frei.append(t)
+        if wer:
+            texte[voll].append(f"{dt.date.fromisoformat(t):%d.%m.} " + ", ".join(f"{k} von {n}" for k, n in sorted(wer.items())))
+    kurz = lambda x: "; ".join(x[:5]) + (f" und {len(x) - 5} weitere Tage" if len(x) > 5 else "")
+    return frei, " ".join(([f"Schon freigegeben, daher nicht eingetragen: {kurz(texte[True])}."] if texte[True] else [])
+                          + ([f"Für einzelne Klassen schon freigegeben: {kurz(texte[False])}."] if texte[False] else []))
+
+
 def klassenauswahl(gewaehlt=()):
     """Klassen mit Markierung, ob die Lehrkraft in linuxmuster eingeschrieben ist."""
     klassen = verzeichnis.laden()["klassen"]
     fehlt = [{"name": k, "meine": True, "an": True, "weg": True} for k in gewaehlt if k not in klassen]
     return fehlt + [{"name": k, "meine": session["user"] in v["lehrkraefte"], "an": k in gewaehlt, "weg": False}
                     for k, v in sorted(klassen.items())]
+
+
+def belegt_fuer_kalender():
+    """{klasse: {datum: Lehrkraft}} für das Formular „Neue Freigabe“."""
+    web = lade_web()
+    fg = kigw.freigaben(web)
+    return {k: {t: fg[i].get("lehrkraft") or "–" for t, i in tage.items()}
+            for k, tage in kigw.belegung(web, dt.date.today()).items()}
 
 
 def freigabe_angaben(f, vorher=()):
@@ -897,6 +933,12 @@ def freigabe_neu():
             neu.update(lehrkraefte=[session["user"]], lehrkraft=session["name"], dazu=[], ohne=[], angelegt=heute.isoformat())
 
             def anlegen(d):
+                frei, meldung = belegte_tage_weglassen(d, neu, tage)
+                if not frei:
+                    raise kigw.Fehler(meldung)
+                tage[:] = frei
+                if meldung:
+                    flash(meldung)
                 while True:                       # neutrale Kennung: Titel und Klasse stehen nicht in LiteLLM
                     i = f"f-{heute:%y%m%d}-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(4))
                     if i not in d.setdefault("freigaben", {}):
@@ -912,7 +954,8 @@ def freigabe_neu():
             flash(f"Nicht gespeichert: {e if isinstance(e, kigw.Fehler) else 'Datum nicht verstanden.'}")
     return render_template("freigabe_neu.html", heute=heute, monate=kalender(heute), wochentage=WOCHENTAGE, f=f,
                            gewaehlt=set(f.getlist("tag")), wt=f.getlist("wt") or list("01234"),
-                           klassen=klassenauswahl(f.getlist("klasse")), A=kigw.lade_settings()["azubis"])
+                           klassen=klassenauswahl(f.getlist("klasse")), belegt=belegt_fuer_kalender(),
+                           A=kigw.lade_settings()["azubis"])
 
 
 @app.route("/p/<i>")
@@ -920,10 +963,37 @@ def altes_projekt(i):
     return redirect(url_for("freigabe", i=i))
 
 
-def verbrauch(team_id):
-    """Ein Aufruf für die ganze Gruppe: ({pseudonym: key-angaben}, gesperrt)."""
-    r = litellm("GET", "/team/info", params={"team_id": team_id}).json()
-    return {k.get("key_alias"): k for k in r.get("keys") or []}, bool(r.get("team_info", {}).get("blocked"))
+def verbrauch():
+    """{pseudonym: Kosten heute} oder None, wenn die Datenbank nicht antwortet."""
+    try:
+        return kigw.verbrauch_heute(DIENST, dt.date.today())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def darf_sehen(V, klasse, f=None):
+    """Verbrauch einzelner Azubis sieht, wer in der Klasse eingeschrieben ist oder sie heute freigegeben hat."""
+    return (session["user"] in V["klassen"].get(klasse, {}).get("lehrkraefte", [])
+            or bool(f and session["user"] in f.get("lehrkraefte", [])))
+
+
+def azubi_zeilen(sams, web, V):
+    """Stand der Azubis heute: Key, geltende Freigabe, Verbrauch und Budget."""
+    heute, A = dt.date.today(), kigw.lade_settings()["azubis"]
+    keys, fg, kosten = lade_json(kigw.AZUBIS).get("keys", {}), kigw.freigaben(web), verbrauch()
+    zug, tag = verzeichnis.zugaenge(V, web, kigw.laufende(web, heute), heute), heute.isoformat()
+    erhoeht = web.get("erhoeht", {}).get(tag, {})
+    zeilen = []
+    for sam in sams:
+        p, a, i = V["azubis"][sam], keys.get(sam), zug.get(sam, {}).get(tag)
+        z = {"sam": sam, "name": p["name"], "klasse": p["klasse"], "key": bool(a), "freigabe": i, "spend": None, "budget": None,
+             "lehrkraft": fg[i].get("lehrkraft") if i else "", "sichtbar": darf_sehen(V, p["klasse"], fg.get(i)),
+             "erhoeht": erhoeht.get(sam, []) if i else []}
+        if i:
+            z["budget"] = kigw.tagesbudget(fg[i], A, z["erhoeht"])
+            z["spend"] = None if kosten is None or not a else kosten.get(a["alias"], 0.0)
+        zeilen.append(z)
+    return sorted(zeilen, key=lambda z: (z["klasse"], z["name"].lower()))
 
 
 @app.route("/freigabe/<i>")
@@ -935,34 +1005,22 @@ def freigabe_seite(i, treffer=None, gesucht=""):
     f = freigabe_pruefen(i)
     A = kigw.lade_settings()["azubis"]
     heute, web, V = dt.date.today(), lade_web(), verzeichnis.laden()
-    st = lade_json(kigw.STATE).get(i, {})
     tage = kigw.freigabe_tage(web, i, f)
     kommend = sorted(t for t in tage if t >= heute)
-    keys, gesperrt = {}, None
-    if st.get("team_id"):
-        try:
-            keys, gesperrt = verbrauch(st["team_id"])
-        except requests.RequestException:
-            pass
-    azubis = []
     dabei = verzeichnis.mitglieder(V, f) if kommend else {}
-    for sam, p in sorted(dabei.items(), key=lambda x: (x[1]["klasse"], x[1]["name"].lower())):
-        a = st.get("azubis", {}).get(sam)
-        info = keys.get(a["alias"]) if a and not a.get("gesperrt") else None
-        z = {"sam": sam, "name": p["name"], "klasse": p["klasse"], "key": bool(a and not a.get("gesperrt")),
-             "einzeln": sam in f.get("dazu", []), "spend": None, "budget": None, "reset": None}
-        if info:
-            z["spend"] = float(info.get("spend") or 0)
-            z["budget"] = float(info.get("max_budget") or kigw.freigabe_budget(f, A))
-            if info.get("budget_reset_at"):
-                z["reset"] = dt.datetime.fromisoformat(str(info["budget_reset_at"]).replace("Z", "+00:00")) \
-                    .astimezone().strftime("%d.%m. %H:%M")
-        azubis.append(z)
-    klassen = f.get("klassen", [])
+    azubis = azubi_zeilen(dabei, web, V)
+    klassen, monate = f.get("klassen", []), kalender(heute)
+    bel, fg, belegt = kigw.belegung(web, heute), kigw.freigaben(web), {}
+    for t in {t for mo in monate for w in mo["wochen"] for t in w if t >= heute}:
+        wer = kigw.belegt_von(bel, fg, klassen, t.isoformat(), i)
+        if wer:
+            belegt[t] = {"text": ", ".join(f"{k}: schon freigegeben von {n}" for k, n in sorted(wer.items())),
+                         "voll": len(wer) == len(klassen) and not f.get("dazu")}
     umgezogen = {p["frueher"] for p in dabei.values() if p.get("frueher")}
-    return render_template("freigabe.html", i=i, f=f, heute=heute, tage=tage, monate=kalender(heute), kommend=kommend,
-                           deckel=lade_json(kigw.DECKEL) or None, gesperrt=gesperrt, azubis=azubis, wochentage=WOCHENTAGE,
-                           A=A, budget=kigw.freigabe_budget(f, A), auswahl=klassenauswahl(klassen), treffer=treffer,
+    return render_template("freigabe.html", i=i, f=f, heute=heute, tage=tage, monate=monate, kommend=kommend, belegt=belegt,
+                           deckel=lade_json(kigw.DECKEL) or None, azubis=azubis, wochentage=WOCHENTAGE,
+                           keys_da=any(z["key"] for z in azubis), A=A, budget=kigw.freigabe_budget(f, A),
+                           auswahl=klassenauswahl(klassen), treffer=treffer, einzeln=f.get("dazu", []),
                            bereit=verzeichnis.bereit(V, f), fehler=V["fehler"], gesucht=gesucht,
                            weg=[k for k in klassen if V["klassen"] and (k not in V["klassen"] or k in umgezogen)],
                            ohne=[(s, V["azubis"].get(s, {}).get("name", s)) for s in f.get("ohne", [])])
@@ -986,6 +1044,12 @@ def aendern(i):
     try:
         neu = freigabe_angaben(request.form, vorher.get("klassen", []))
         aendere_freigabe(i, lambda f: f.update(neu))
+        web = lade_web()
+        kommend = {t.isoformat() for t in kigw.freigabe_tage(web, i, kigw.freigaben(web)[i]) if t >= dt.date.today()}
+        _, text = belegte_tage_weglassen(web, neu, kommend, i)
+        if text:
+            flash("An Tagen, die schon jemand anderes freigegeben hat, gilt dessen Freigabe. "
+                  + text.replace("Schon freigegeben, daher nicht eingetragen", "Schon freigegeben"))
         protokoll(f"Freigabe {i} „{neu['titel']}“ geändert: Klassen {', '.join(neu['klassen']) or '-'}, "
                   f"{neu['budget']:.2f} EUR/Tag")
         flash("Gespeichert. Die Änderung wirkt in wenigen Sekunden.")
@@ -1083,15 +1147,20 @@ def termine(i):
             t = dt.date.fromisoformat(f["tag"])
             if not 0 <= (t - heute).days <= 366:
                 return
-            meldung.append(f"{t:%d.%m.%Y} " + ("entfernt" if t.isoformat() in tage else "freigegeben"))
-            tage ^= {t.isoformat()}
+            if t.isoformat() in tage:
+                tage -= {t.isoformat()}
+                meldung.append(f"{t:%d.%m.%Y} entfernt")
+            else:
+                frei, text = belegte_tage_weglassen(d, f_alt, {t.isoformat()}, i)
+                tage |= set(frei)
+                meldung.extend(([f"{t:%d.%m.%Y} freigegeben"] if frei else []) + ([text] if text else []))
         elif aktion == "zeitraum":
-            neu = zeitraum(f, heute) - tage
-            tage |= neu
-            meldung.append(f"{len(neu)} Tag(e) hinzugefügt")
+            frei, text = belegte_tage_weglassen(d, f_alt, zeitraum(f, heute) - tage, i)
+            tage |= set(frei)
+            meldung.extend([f"{len(frei)} Tag(e) hinzugefügt"] + ([text] if text else []))
         elif aktion == "alle_loeschen":
             tage = {t for t in tage if t < heute.isoformat()}
-            meldung.append("Freigabe beendet, alle Keys sind gesperrt. Neue Tage eintragen gibt sie wieder frei.")
+            meldung.append("Freigabe beendet. Neue Tage eintragen gibt sie wieder frei.")
         d["termine"][i] = sorted(tage)
         if "tage" in f_alt:                       # übernommenes Projekt: ab jetzt gelten die Tage aus dem Web
             d.setdefault("freigaben", {}).setdefault(i, {}).update(tage_im_web=True, beendet=False)
@@ -1108,43 +1177,94 @@ def termine(i):
     return redirect(url_for("freigabe", i=i))
 
 
-@app.post("/freigabe/<i>/budget")
-def budget(i):
-    f = freigabe_pruefen(i)
+def erhoehen(sams, wo):
+    """Tagesbudget für heute erhöhen. Gespeichert wird, wer um wie viel erhöht hat (Abrechnung); kisync setzt es um."""
     A = kigw.lade_settings()["azubis"]
     if lade_json(kigw.DECKEL).get("gesperrt"):
         flash("Der Schul-Deckel ist erreicht. Erhöhen ist erst wieder möglich, wenn er zurückgesetzt ist.")
-        return redirect(url_for("freigabe", i=i) + "#azubis")
-    st = lade_json(kigw.STATE).get(i, {}).get("azubis", {})
-    wer = request.form.get("sam", "")
-    sams = [s for s, a in st.items() if not a.get("gesperrt")] if wer == "*alle*" else [wer]
-    heute = dt.date.today().isoformat()
-    erhoeht, grenze = [], 0
-    for sam in sams:
-        a = st.get(sam)
-        if not a or a.get("gesperrt"):
-            continue
-        try:
-            info = litellm("GET", "/key/info", params={"key": token(a)}).json().get("info", {})
-            alt = float(info.get("max_budget") or kigw.freigabe_budget(f, A))
-            neu = round(min(alt + A["schritt"], A["max_tagesbudget"]), 2)
-            if neu <= alt:
-                grenze += 1
+        return
+    heute, V = dt.date.today(), verzeichnis.laden()
+    tag, erhoeht, grenze = heute.isoformat(), [], []
+
+    def setzen(d):
+        fg, zug = kigw.freigaben(d), verzeichnis.zugaenge(V, d, kigw.laufende(d, heute), heute)
+        alle = d.setdefault("erhoeht", {})
+        for alt in [t for t in alle if t < (heute - dt.timedelta(days=7)).isoformat()]:
+            del alle[alt]                         # steht längst im Tagebuch der Abrechnung
+        for sam in sams:
+            i = zug.get(sam, {}).get(tag)
+            if not i:
                 continue
-            litellm("POST", "/key/update", json={"key": token(a), "max_budget": neu})
-        except requests.RequestException:
-            flash("LiteLLM nicht erreichbar.")
-            break
-        aendere_web(lambda d, sam=sam, neu=neu: d["erhoehungen"].setdefault(i, {}).__setitem__(
-            sam, {"datum": heute, "budget": neu}))
-        protokoll(f"Freigabe {i}: Tagesbudget {sam} {alt:.2f} -> {neu:.2f} EUR (nur heute)")
-        erhoeht.append(sam)
+            liste = alle.setdefault(tag, {}).setdefault(sam, [])
+            um = round(min(A["schritt"], A["max_tagesbudget"] - kigw.tagesbudget(fg[i], A, liste)), 2)
+            if um > 0:
+                liste.append({"von": session["user"], "name": session["name"], "um": um})
+            (erhoeht if um > 0 else grenze).append(sam)
+    aendere_web(setzen)
     e = lambda x: f"{x:.2f}".replace(".", ",")
     if erhoeht:
+        protokoll(f"{wo}: Tagesbudget um {e(A['schritt'])} EUR erhöht (nur heute): {', '.join(sorted(erhoeht))}")
         flash(f"Tagesbudget für {len(erhoeht)} Azubi(s) um {e(A['schritt'])} € erhöht, gilt nur heute.")
     if grenze:
-        flash(f"{grenze} Azubi(s) sind schon an der Obergrenze von {e(A['max_tagesbudget'])} €. Mehr nur über die IT.")
+        flash(f"{len(grenze)} Azubi(s) sind schon an der Obergrenze von {e(A['max_tagesbudget'])} €. Mehr nur über die IT.")
+    if not erhoeht and not grenze:
+        flash("Nicht möglich: Heute ist niemand freigegeben.")
+
+
+@app.post("/freigabe/<i>/budget")
+def budget(i):
+    V = verzeichnis.laden()
+    dabei, wer = verzeichnis.mitglieder(V, freigabe_pruefen(i)), request.form.get("sam", "")
+    if wer in dabei and not azubi_zeilen([wer], lade_web(), V)[0]["sichtbar"]:
+        abort(403)
+    erhoehen(sorted(dabei) if wer == "*alle*" else [wer] if wer in dabei else [], f"Freigabe {i}")
     return redirect(url_for("freigabe", i=i) + "#azubis")
+
+
+# ---------------------------------------------------------------- Eine Klasse heute (auch ohne eigene Freigabe)
+def klasse_pruefen(k):
+    """(Verzeichnis, web, Freigabe heute oder None, darf Namen sehen). Namen und Verbrauch einzelner Azubis sieht nur,
+    wer in der Klasse eingeschrieben ist oder sie heute freigegeben hat."""
+    nur_lehrkraft()
+    V, web, heute = verzeichnis.laden(), lade_web(), dt.date.today()
+    if k not in V["klassen"]:
+        abort(404)
+    i = kigw.belegung(web, heute).get(k, {}).get(heute.isoformat())
+    f = kigw.freigaben(web)[i] if i else None
+    return V, web, f, darf_sehen(V, k, f)
+
+
+@app.route("/klasse")
+def klasse_suchen():
+    nur_lehrkraft()
+    k = request.args.get("name", "").strip()
+    if k in verzeichnis.laden()["klassen"]:
+        return redirect(url_for("klasse", k=k))
+    flash("Diese Klasse gibt es in linuxmuster nicht.")
+    return redirect(url_for("start"))
+
+
+@app.route("/klasse/<k>")
+def klasse(k):
+    V, web, f, namen = klasse_pruefen(k)
+    heute, A = dt.date.today(), kigw.lade_settings()["azubis"]
+    azubis = [z for z in azubi_zeilen([s for s, p in V["azubis"].items() if p["klasse"] == k and p["ok"]], web, V) if z["freigabe"]]
+    fg = kigw.freigaben(web)
+    tage = [{"tag": dt.date.fromisoformat(t), "lehrkraft": fg[i].get("lehrkraft") or "–"}
+            for t, i in sorted(kigw.belegung(web, heute).get(k, {}).items())]
+    return render_template("klasse.html", k=k, f=f, azubis=azubis if namen else [], anzahl=len(azubis), namen=namen, A=A,
+                           budget=kigw.freigabe_budget(f, A) if f else 0, heute=heute, tage=tage, deckel=lade_json(kigw.DECKEL))
+
+
+@app.post("/klasse/<k>/budget")
+def klasse_budget(k):
+    V, _, _, namen = klasse_pruefen(k)
+    dabei = [s for s, p in V["azubis"].items() if p["klasse"] == k and p["ok"]]
+    wer = request.form.get("sam", "")
+    if wer != "*alle*" and not (namen and wer in dabei):
+        abort(403)
+    erhoehen(dabei if wer == "*alle*" else [wer], f"Klasse {k}")
+    return redirect(url_for("klasse", k=k))
 
 
 # ---------------------------------------------------------------- Seite „Mein KI-Zugang“ (Azubis und Lehrkräfte)
@@ -1152,15 +1272,14 @@ KEYS_PRO_TAG = 5                                  # neue Keys je Person und Tag 
 
 
 def eigene_zugaenge():
-    """Zugänge der angemeldeten Person: [(projekt, eintrag)], Lehrkräfte-Key unter „lehrkraefte“."""
+    """Zugang der angemeldeten Person: [(art, eintrag, gruppe)], art „azubis“ oder „lehrkraefte“."""
     sam = session["user"]
     erg = []
     if session.get("nur_zugang"):
-        laufend = kigw.laufende(lade_web(), dt.date.today())
-        for projekt, st in sorted(lade_json(kigw.STATE).items()):
-            a = st.get("azubis", {}).get(sam)
-            if a and not a.get("gesperrt") and projekt in laufend:
-                erg.append((projekt, a, {**st, "titel": laufend[projekt].get("titel") or projekt}))
+        st = lade_json(kigw.AZUBIS)
+        a = st.get("keys", {}).get(sam)
+        if a:
+            erg.append(("azubis", a, st))
     elif session.get("lehrkraft"):
         lk = lade_json(kigw.LEHRKRAEFTE)
         a = lk.get("keys", {}).get(sam)
@@ -1182,7 +1301,7 @@ def mein_zugang():
     for projekt, a, st in eigene_zugaenge():
         a = kigw.key_eintrag(dict(a), True)       # ältere Einträge: Maske aus dem Klartext
         neu = neue.get(projekt, {}).get(session["user"])
-        k = {"projekt": projekt, "titel": st.get("titel", ""), "lehrkraft": projekt == "lehrkraefte",
+        k = {"projekt": projekt, "titel": "", "von": "", "lehrkraft": projekt == "lehrkraefte",
              "maske": (neu or a).get("maske", ""),
              "abgeholt": bool(neu) or bool(a.get("key") and S["verteilung"]["home"]),
              "modelle": a.get("models") or [], "spend": None, "budget": a.get("max_budget"), "reset": None,
@@ -1191,10 +1310,12 @@ def mein_zugang():
             k["frei"] = not st.get("gesperrt")
             k["grund"] = "gilt an allen Tagen, Monatsbudget" if k["frei"] else (st.get("deckel") or {}).get("gesperrt", "")
         else:
-            h = st.get("heute") or {}
-            k["frei"] = h.get("aktiv") if h.get("datum") == dt.date.today().isoformat() else None
-            k["grund"] = h.get("grund", "")
-            k["tage"] = [dt.date.fromisoformat(t) for t in st.get("tage", [])]
+            h = a.get("heute") or {}
+            heute = h.get("datum") == dt.date.today().isoformat()
+            k["frei"], k["grund"] = h.get("aktiv") if heute else None, h.get("grund", "")
+            if heute and h.get("freigabe"):
+                k["titel"], k["von"] = h.get("titel", ""), h.get("lehrkraft", "")
+            k["tage"] = [dt.date.fromisoformat(t) for t in a.get("tage", [])]
         try:
             info = litellm("GET", "/key/info", params={"key": token(a, neu)}).json().get("info", {})
             k["spend"] = float(info.get("spend") or 0)
@@ -1208,13 +1329,13 @@ def mein_zugang():
 @app.post("/zugang/neu")
 def key_erzeugen():
     """Neuen Key erzeugen und genau einmal zeigen. Der alte wird sofort gesperrt; Budget, Verbrauch heute,
-    Gruppe (Projekt) und Pseudonym gehen auf den neuen über. Der Klartext wird nirgends gespeichert."""
+    Gruppe und Pseudonym gehen auf den neuen über. Der Klartext wird nirgends gespeichert."""
     S = kigw.lade_settings()
     sam, projekt = session["user"], request.form.get("projekt", "")
     treffer = [(p, a, st) for p, a, st in eigene_zugaenge() if p == projekt]
     if not treffer:
         abort(403)
-    _, a, st = treffer[0]
+    _, a, _ = treffer[0]
     heute = dt.date.today().isoformat()
     web = lade_web()
     zaehler = web.get("key_zaehler", {})
@@ -1224,8 +1345,8 @@ def key_erzeugen():
     alt = token(a, web.get("neue_keys", {}).get(projekt, {}).get(sam))
     try:
         info = litellm("GET", "/key/info", params={"key": alt}).json().get("info", {})
-        if info.get("blocked") or not info.get("key_alias"):
-            raise kigw.Fehler("Key gesperrt")
+        if not info.get("key_alias"):
+            raise kigw.Fehler("Key unbekannt")
         alias = info["key_alias"]
         litellm("POST", "/key/update", json={"key": alt, "key_alias": f"{alias}-ersetzt-{int(time.time())}"})
         litellm("POST", "/key/block", json={"key": alt})
@@ -1235,9 +1356,12 @@ def key_erzeugen():
                 "max_budget": info.get("max_budget"), "spend": float(info.get("spend") or 0),
                 "models": info.get("models") or [], "rpm_limit": info.get("rpm_limit"),
                 "metadata": info.get("metadata") or {}}).json()["key"]
+            if info.get("blocked"):               # heute keine Freigabe: auch der neue Key bleibt zu
+                litellm("POST", "/key/block", json={"key": kigw.key_token(neu)})
         except (requests.RequestException, KeyError, ValueError):
             litellm("POST", "/key/update", json={"key": alt, "key_alias": alias})     # alten Key zurück
-            litellm("POST", "/key/unblock", json={"key": alt})
+            if not info.get("blocked"):
+                litellm("POST", "/key/unblock", json={"key": alt})
             raise
     except (requests.RequestException, kigw.Fehler, ValueError):
         protokoll(f"Neuer Key fehlgeschlagen ({projekt})")
@@ -1256,13 +1380,13 @@ def key_erzeugen():
     protokoll(f"Neuer Key erzeugt ({projekt}, {alias}); alter Key gesperrt")
     karte = {"projekt": projekt, "lehrkraft": projekt == "lehrkraefte", "maske": kigw.key_maske(neu)}
     antwort = app.make_response(render_template("zugang.html", karten=[], api=api_adresse(S), neu=neu, karte=karte,
-                                                dateitext=zugangsdatei(projekt, st.get("titel"), api_adresse(S), neu, a)))
+                                                dateitext=zugangsdatei(projekt, api_adresse(S), neu, a)))
     antwort.headers["Cache-Control"] = "no-store"
     return antwort
 
 
-def zugangsdatei(projekt, titel, api, key, a):
-    wer = "Lehrkräfte" if projekt == "lehrkraefte" else titel
+def zugangsdatei(projekt, api, key, a):
+    wer = "Lehrkräfte" if projekt == "lehrkraefte" else "Azubi"
     modelle = a.get("models") or ["schul-modell"]
     return (f"KI-Zugang ({wer})\n\nAPI-Adresse (OpenAI-kompatibel): {api}\nModell: {modelle[0]}\n"
             f"Weitere Modelle: {', '.join(modelle[1:]) or '-'}\nKey: {key}\n\n"
@@ -1293,7 +1417,8 @@ def abrechnung():
                            monatsname=f"{MONATE[monat.month]} {monat.year}",
                            vor=(monat - dt.timedelta(days=1)).replace(day=1),
                            nach=nach if nach <= dt.date.today() else None,
-                           summe=sum(p["kosten"] for p in projekte), anfragen=sum(p["anfragen"] for p in projekte),
+                           summe=sum(p["kosten"] for p in projekte),
+                           freigegeben=sum(p.get("budget", 0) for p in projekte), anfragen=sum(p["anfragen"] for p in projekte),
                            archiviert=f"{monat:%Y-%m}" in kigw.lade_archiv())
 
 
@@ -1305,12 +1430,15 @@ def abrechnung_csv():
     z4 = lambda x: f"{x:.4f}".replace(".", ",")
     # Texte aus linuxmuster: keine Formeln für Excel (=, +, -, @ am Anfang), kein Feldtrenner
     t = lambda x: ("'" + x if str(x).startswith(tuple("=+-@\t\r")) else str(x)).replace(";", ",")
-    zeilen = ["Monat;Freigabe;Lehrkraefte;Klassen;Personen mit Nutzung;Tage mit Nutzung;Anfragen;Tokens;Kosten EUR;Kennung"]
-    for p in projekte:
-        zeilen.append(";".join([f"{monat:%Y-%m}", t(p["projekt"]), t(p["lehrkraefte"]), t(p["klassen"]), str(p["azubis"]),
-                                str(p["tage"]), str(p["anfragen"]), str(p["tokens"]), z4(p["kosten"]), t(p.get("kennung", ""))]))
-    zeilen.append(";".join([f"{monat:%Y-%m}", "Summe", "", "", "", "", str(sum(p["anfragen"] for p in projekte)),
-                            str(sum(p["tokens"] for p in projekte)), z4(sum(p["kosten"] for p in projekte)), ""]))
+    zeilen = ["Datum;Klasse;Lehrkraft;Freigabe;Aktion;Azubis;Budget EUR;Anfragen;Tokens;Verbraucht EUR"]
+    for p in projekte:                            # ohne Tagebuch (Lehrkräfte-Keys, ältere Monate): eine Zeile je Monat
+        for e in p.get("einzeln") or [{"tag": f"{monat:%Y-%m}", "titel": p["projekt"], "aktion": "", "azubis": p["azubis"],
+                                       "budget": None, **{k: p[k] for k in ("anfragen", "tokens", "kosten")}}]:
+            zeilen.append(";".join([e["tag"], t(p["klassen"]), t(p["lehrkraefte"]), t(e["titel"]), e["aktion"], str(e["azubis"]),
+                                    "" if e["budget"] is None else z4(e["budget"]), str(e["anfragen"]), str(e["tokens"]),
+                                    z4(e["kosten"])]))
+    zeilen.append(";".join([f"{monat:%Y-%m}", "Summe", "", "", "", "", "", str(sum(p["anfragen"] for p in projekte)),
+                            str(sum(p["tokens"] for p in projekte)), z4(sum(p["kosten"] for p in projekte))]))
     protokoll(f"Abrechnung {monat:%Y-%m} als CSV geladen")
     return ("\ufeff" + "\r\n".join(zeilen) + "\r\n", 200,
             {"Content-Type": "text/csv; charset=utf-8",

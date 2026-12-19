@@ -3,8 +3,9 @@
 <div class="karte"><h1>{{ f.titel }}</h1>
 Heute: {% if not kommend %}<span class="status aus">beendet</span>
 {% elif heute not in tage %}<span class="status aus">gesperrt</span> <span class="hinweis">nächster Termin {{ kommend[0].strftime('%d.%m.%Y') }}</span>
-{% elif gesperrt is none or not bereit %}<span class="status aus">wird eingerichtet …</span>
-{% elif gesperrt %}<span class="status aus">gesperrt</span>{% else %}<span class="status an">freigegeben</span>{% endif %}
+{% elif heute in belegt and belegt[heute].voll %}<span class="status an">läuft über eine andere Freigabe</span>
+{% elif not bereit or (azubis and not keys_da) %}<span class="status aus">wird eingerichtet …</span>
+{% elif deckel and deckel.gesperrt %}<span class="status aus">gesperrt</span>{% else %}<span class="status an">freigegeben</span>{% endif %}
 <p class="hinweis">{{ f.klassen|join(', ') or 'Ohne Klasse' }} · {{ azubis|length }} Azubis · {{ budget|euro }} € pro Tag und Azubi · Kennung {{ i }}</p>
 {% if not bereit and kommend %}<p class="meldung">{% if fehler %}linuxmuster ist gerade nicht erreichbar. Die Azubis kommen dazu, sobald es wieder antwortet.{% else %}Die Azubis werden aus linuxmuster geladen. Bitte in einigen Sekunden neu laden.{% endif %}</p>{% endif %}
 {% for k in weg %}<p class="meldung">Die Klasse <b>{{ k }}</b> gibt es in linuxmuster nicht mehr oder sie ist leer. Ihre bisherigen Azubis bleiben in dieser Freigabe.
@@ -17,16 +18,18 @@ Neue kommen nur dazu, wenn Sie unten die neue Klasse wählen.</p>{% endfor %}
 </div>{% if deckel.gesperrt %}<p class="status aus" style="margin-top:.8rem">{{ deckel.gesperrt }}</p>{% endif %}{% endif %}</div>
 
 <div class="karte"><h2>Freigabetage</h2>
-<p class="hinweis">Tag anklicken = freigeben, nochmal anklicken = wieder entfernen.</p>
+<p class="hinweis">Tag anklicken = freigeben, nochmal anklicken = wieder entfernen.{% if belegt %} Schraffierte Tage hat schon jemand anderes
+freigegeben: Die Keys der Klasse funktionieren dann ohnehin, das Budget lässt sich am selben Tag erhöhen.{% endif %}</p>
 <form method="post" action="{{ url_for('termine', i=i) }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <input type="hidden" name="aktion" value="tag"><div class="monate">
 {% for mo in monate %}<table class="kal"><caption><b>{{ mo.titel }}</b></caption>
 <tr>{% for w in wochentage %}<th>{{ w }}</th>{% endfor %}</tr>
 {% for woche in mo.wochen %}<tr>{% for t in woche %}
 <td class="{% if t.month != mo.monat %}fremd{% endif %}{% if t.weekday() >= 5 %} we{% endif %}">
-<button name="tag" value="{{ t.isoformat() }}" class="{% if t in tage %}frei{% endif %}{% if t == heute %} heute{% endif %}"
- {% if t < heute %}disabled{% endif %} title="{{ t.strftime('%d.%m.%Y') }}">{{ t.day }}</button></td>
+{% set b = belegt.get(t) %}<button name="tag" value="{{ t.isoformat() }}" class="{% if t in tage and not (b and b.voll) %}frei{% endif %}{% if b %} belegt{% endif %}{% if t == heute %} heute{% endif %}"
+ {% if t < heute or (b and b.voll and t not in tage) %}disabled{% endif %} title="{{ t.strftime('%d.%m.%Y') }}{% if b %} – {{ b.text }}{% endif %}">{{ t.day }}</button></td>
 {% endfor %}</tr>{% endfor %}</table>{% endfor %}</div></form>
+{% if belegt %}<p class="hinweis">{% for t, b in (belegt|dictsort)[:8] %}{{ t.strftime('%d.%m.') }} {{ b.text }}{{ ' · ' if not loop.last }}{% endfor %}{% if belegt|length > 8 %} …{% endif %}</p>{% endif %}
 
 <h2 style="margin-top:1.4rem">Zeitraum eintragen</h2>
 <form method="post" action="{{ url_for('termine', i=i) }}" class="zeile">
@@ -36,27 +39,23 @@ von <input type="date" name="von" required value="{{ heute.isoformat() }}"> bis 
 <button class="knopf">Eintragen</button></form>
 <p class="hinweis">Beispiel „jeden Dienstag bis Ostern“: von heute bis zum Ferienbeginn, nur „Di“ anhaken.</p>
 {% if kommend %}<p>Kommende Tage: {{ kommend|length }} ({{ kommend[0].strftime('%d.%m.') }} bis {{ kommend[-1].strftime('%d.%m.%Y') }})</p>
-<form method="post" action="{{ url_for('termine', i=i) }}" onsubmit="return confirm('Freigabe beenden? Alle kommenden Tage werden gelöscht, die Keys sind dann gesperrt.')">
+<form method="post" action="{{ url_for('termine', i=i) }}" onsubmit="return confirm('Freigabe beenden? Alle kommenden Tage werden gelöscht. Andere Lehrkräfte können sie dann freigeben.')">
 <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="alle_loeschen">
 <button class="knopf hell klein">Freigabe beenden</button></form>{% endif %}</div>
 
 <div class="karte" id="azubis"><h2>Azubis und Verbrauch</h2>
 <p class="hinweis">Tagesbudget normal {{ budget|euro }} €. Erhöhen gilt nur für heute, höchstens bis {{ A.max_tagesbudget|euro }} € pro Azubi.</p>
 {% if kommend %}<table class="liste"><tr><th>Name</th><th>Klasse</th><th>Verbrauch heute</th><th></th></tr>
-{% for a in azubis %}<tr><td>{{ a.name }}</td><td>{{ a.klasse }}{% if a.einzeln %} <span class="hinweis">einzeln</span>{% endif %}</td>
-<td>{% if not a.key %}<span class="hinweis">Key wird gerade angelegt …</span>
-{% elif a.budget is none %}<span class="hinweis">nicht abrufbar</span>
-{% else %}{% set pz = [100, (a.spend / a.budget * 100) if a.budget else 100]|min %}
-<span class="balken"><span class="{% if pz >= 100 %}voll{% elif pz >= 80 %}knapp{% endif %}" style="width:{{ pz|round(0) }}%"></span></span>
-{{ a.spend|euro }} von {{ a.budget|euro }} €{% if a.reset %} <span class="hinweis">· neu ab {{ a.reset }}</span>{% endif %}{% endif %}</td>
-<td style="white-space:nowrap;text-align:right">{% if a.key and a.budget is not none and a.budget < A.max_tagesbudget and not (deckel and deckel.gesperrt) %}
+{% for a in azubis %}<tr><td>{{ a.name }}</td><td>{{ a.klasse }}{% if a.sam in einzeln %} <span class="hinweis">einzeln</span>{% endif %}</td>
+<td>{% if a.sichtbar or not a.freigabe %}{% include "_verbrauch.html" %}{% endif %}{% if a.freigabe and a.freigabe != i %} <span class="hinweis">heute freigegeben von {{ a.lehrkraft }}</span>{% endif %}</td>
+<td style="white-space:nowrap;text-align:right">{% if a.key and a.sichtbar and a.budget is not none and a.budget < A.max_tagesbudget and not (deckel and deckel.gesperrt) %}
 <form method="post" action="{{ url_for('budget', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <button class="knopf klein" name="sam" value="{{ a.sam }}">+{{ A.schritt|euro }} €</button></form>{% endif %}
 <form method="post" action="{{ url_for('azubi', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="ohne">
 <button class="knopf hell klein" name="sam" value="{{ a.sam }}">Abwählen</button></form></td></tr>
 {% else %}<tr><td colspan="4">Noch keine Azubis in dieser Freigabe.</td></tr>{% endfor %}
 </table>
-{% if azubis %}<form method="post" action="{{ url_for('budget', i=i) }}" style="margin-top:.8rem">
+{% if azubis|selectattr('freigabe')|list %}<form method="post" action="{{ url_for('budget', i=i) }}" style="margin-top:.8rem">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <button class="knopf hell" name="sam" value="*alle*" {% if deckel and deckel.gesperrt %}disabled{% endif %}>Alle +{{ A.schritt|euro }} € für heute</button></form>{% endif %}
 {% if ohne %}<p>Abgewählt: {% for sam, name in ohne %}<form method="post" action="{{ url_for('azubi', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="dazu">

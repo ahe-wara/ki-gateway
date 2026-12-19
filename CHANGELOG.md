@@ -2,6 +2,22 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc5
+
+**Beim Update bekommt jeder Azubi einmal einen neuen Key** und holt ihn unter „Mein KI-Zugang“ ab; die bisherigen Keys (einer je Freigabe)
+werden gesperrt. Laufende Freigaben, Buchungen und die Abrechnung bleiben. Budget-Erhöhungen vom Tag des Updates entfallen.
+
+- **Ein Key pro Azubi**, derselbe für alle Freigaben. Mehrere Freigaben vervielfachen das Tagesbudget nicht mehr.
+- **Eine Freigabe pro Klasse und Tag:** Wer zuerst freigibt, legt das Budget fest. Andere Lehrkräfte sehen im Kalender „schon freigegeben von …“.
+  Wird der Tag zurückgegeben, ist er wieder frei.
+- **Erhöhen durch andere Lehrkräfte:** Startseite → „Klassen heute“. Einzelne Azubis oder die ganze Klasse, nur für heute, zusammen höchstens
+  bis zur Obergrenze. Namen und Verbrauch sieht nur, wer in der Klasse eingeschrieben ist oder sie heute freigegeben hat.
+- **Abrechnung nach Klasse und Lehrkraft:** Wer hat wie viel freigegeben oder erhöht, und was wurde davon verbraucht; einzelne Tage zum Aufklappen.
+  Die CSV hat eine Zeile je Tag, Klasse, Lehrkraft und Aktion (neue Spalten). Monate vor dem Update erscheinen wie bisher.
+- Gruppen ohne Klasse (AG): Wer an dem Tag schon über die eigene Klasse frei ist, läuft über diese Freigabe; die AG gibt die übrigen frei.
+- Option Home-Laufwerk: Die Datei heißt jetzt `KI-Zugang-azubis.txt`. Das Server-Skript bleibt unverändert und räumt die alten Dateien weg.
+- Keys ohne Freigabe seit über einem Jahr werden gelöscht, samt Zuordnung zum Anmeldenamen.
+
 ## 1.0.0-rc4
 
 - **Freigaben statt linuxmuster-Projekte:** Lehrkräfte wählen unter „Neue Freigabe“ Klassen, Titel, Tage und Tagesbudget

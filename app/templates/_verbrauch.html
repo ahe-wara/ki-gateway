@@ -1,0 +1,6 @@
+{% if not a.freigabe %}<span class="hinweis">heute nicht freigegeben</span>
+{% elif not a.key %}<span class="hinweis">Key wird gerade angelegt …</span>
+{% elif a.spend is none %}<span class="hinweis">nicht abrufbar</span>
+{% else %}{% set pz = [100, (a.spend / a.budget * 100) if a.budget else 100]|min %}
+<span class="balken"><span class="{% if pz >= 100 %}voll{% elif pz >= 80 %}knapp{% endif %}" style="width:{{ pz|round(0) }}%"></span></span>
+{{ a.spend|euro }} von {{ a.budget|euro }} €{% for name, e in a.erhoeht|groupby('name') %} <span class="hinweis">· +{{ e|sum(attribute='um')|euro }} € {{ name }}</span>{% endfor %}{% endif %}

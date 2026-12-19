@@ -201,7 +201,8 @@ def umgebung(tmp_path, monkeypatch):
         monkeypatch.setattr(kigw, name, str(pfad))
     w, st = werte["WEBDIR"], werte["STATEDIR"]
     for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "SETUPCODE": w / "setup-code.sha256",
-                       "STATE": st / "state.json", "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
+                       "STATE": st / "state.json", "AZUBIS": st / "azubis.json",
+                       "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
                        "VERZEICHNIS": st / "verzeichnis.json", "ALTPROJEKTE": st / "altprojekte.json",
                        "SALTFILE": st / "salt", "ARCHIV": basis / "archiv/abrechnung.json",
                        "STATUS": basis / "results/status.json", "LETZTER_LAUF": st / "letzter-lauf.json"}.items():

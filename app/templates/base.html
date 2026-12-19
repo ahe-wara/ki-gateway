@@ -27,6 +27,8 @@
  .kal .we label span{background:#F4F5F8}
  .kal label:hover span{border-color:var(--tuerkis)} .kal label input:checked+span{background:var(--tuerkis-d);color:#fff;border-color:var(--tuerkis-d);font-weight:700}
  .kal label span.heute{outline:2px solid var(--orange);outline-offset:1px} .kal label input:disabled+span{opacity:.35;cursor:default} .kal label input:focus-visible+span{outline:3px solid var(--magenta)}
+ .kal button.belegt,.kal label.belegt span{background:repeating-linear-gradient(45deg,#fff 0 4px,#D5D8E0 4px 8px)}
+ .kal button.belegt.frei{background:repeating-linear-gradient(45deg,var(--tuerkis-d) 0 6px,#3d95a3 6px 12px)} .kal button.belegt:disabled{opacity:1}
  .wahl{display:flex;flex-wrap:wrap;gap:.5rem} .wahl label{cursor:pointer;border:1px solid var(--linie);border-radius:99px;padding:.35rem .9rem;background:#fff} .wahl label[hidden]{display:none}
  .wahl label:has(input:checked){background:#E1F5F8;border-color:var(--tuerkis-d);color:var(--tuerkis-d);font-weight:700} .wahl label.weg{border-color:var(--magenta)}
  form.zeile{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}

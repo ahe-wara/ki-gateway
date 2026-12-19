@@ -4,9 +4,10 @@
 Läuft als eigener Container (--schleife): jede Minute und sofort nach Änderungen an web.json/settings.json.
 Alle Einstellungen kommen aus /var/lib/ki-gateway/web/settings.json (Web-Oberfläche „Einstellungen“).
 
-Je laufender Freigabe (Klassen, einzelne Azubis, Tage, Budget; angelegt im Web):
-  - neue Azubis: Key mit Tagesbudget (Alias = Pseudonym), ausgetretene oder gesperrte: Key sperren,
-  - Gruppe nur an Freigabetagen freigeben, Schul-Deckel prüfen,
+Jeder Azubi hat einen Key (Alias = Pseudonym), der über alle Freigaben hinweg gleich bleibt:
+  - Key nur an Tagen offen, an denen eine Freigabe für den Azubi gilt (pro Klasse und Tag gibt es genau eine),
+  - Tagesbudget aus der Freigabe plus Erhöhungen von heute, Schul-Deckel sperrt alle auf einmal,
+  - Tagebuch für die Abrechnung: wer hat für wen freigegeben und erhöht,
   - auf Wunsch Zugangsdateien zum Abholen durch den Schulserver bereitlegen.
 Dazu je aktiver Lehrkraft ein Key mit Monatsbudget und Monatsdeckel.
 Wer in welcher Klasse ist, steht in verzeichnis.json; linuxmuster wird nur nachts, stündlich (gesperrte Konten),
@@ -35,6 +36,8 @@ import verzeichnis  # noqa: E402
 
 DIENST = "kisync"
 ROLLE_PROJEKT_TEAM = "Lehrkräfte"
+ROLLE_AZUBI_TEAM = "Azubis"
+VERGESSEN = 365                       # Tage ohne Freigabe, nach denen der Key eines Azubis gelöscht wird
 
 
 def eur(x):
@@ -158,13 +161,12 @@ def ohne_klartext(api_url):
     return f"(im Gateway abholen: {api_url[:-3]} → „Mein KI-Zugang“)"
 
 
-def zugangstext(titel, S, api_url, key, termine, heute, tagesbudget):
+def zugangstext(S, api_url, key, tage, tagesbudget):
     A = S["azubis"]
-    kommend = sorted(t for t in termine if t >= heute)[:10]
-    wann = ", ".join(t.strftime("%d.%m.%Y") for t in kommend) or "keine weiteren Termine"
+    wann = ", ".join(dt.date.fromisoformat(t).strftime("%d.%m.%Y") for t in tage[:10])
     modelle = modelle_fuer(S, "azubis")
     return (
-        f"Dein KI-Zugang: {titel}\n"
+        f"Dein KI-Zugang\n"
         f"=====================================\n\n"
         f"API-Adresse (OpenAI-kompatibel): {api_url}\n"
         f"Modell:                          {modelle[0] if modelle else '-'}\n"
@@ -179,6 +181,118 @@ def zugangstext(titel, S, api_url, key, termine, heute, tagesbudget):
 def modelle_fuer(S, gruppe):
     """Modelle für Keys: zuerst der Alias schul-modell (zeigt auf das Standardmodell), dann die Auswahl."""
     return kigw.modellnamen(S, gruppe)
+
+
+def azubis_abgleichen(S, V, web, alt, laufend, api, salt, api_url, probelauf, heute, deckel, state):
+    """Ein Key je Azubi. Alle liegen in der LiteLLM-Gruppe „Azubis“, die der Schul-Deckel im Ganzen sperrt."""
+    A, tag = S["azubis"], heute.isoformat()
+    modelle, rpm, home = modelle_fuer(S, "azubis"), int(A["rpm"]), S["verteilung"]["home"]
+    neue, erhoeht = web.get("neue_keys", {}).get("azubis", {}), web.get("erhoeht", {}).get(tag, {})
+    st = json.load(open(kigw.AZUBIS)) if os.path.exists(kigw.AZUBIS) else {}
+    for k, leer in (("team_id", None), ("gesperrt", None), ("keys", {})):
+        st.setdefault(k, leer)
+    zug = verzeichnis.zugaenge(V, web, laufend, heute, alt)
+    aktiv = [sam for sam, t in zug.items() if tag in t]
+    log(f"Azubis: {len(aktiv)} heute freigegeben, {len(zug)} mit kommenden Tagen, {len(st['keys'])} Keys")
+    try:
+        if zug and not st["team_id"]:
+            st["team_id"] = api.post("/team/new", {"team_alias": ROLLE_AZUBI_TEAM, "models": modelle}).get("team_id")
+            st["modelle"] = modelle
+            log(f"  Gruppe Azubis angelegt: {st['team_id']}")
+        if st["team_id"] and st.get("modelle") != modelle:
+            api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
+            st["modelle"] = modelle
+        if st["team_id"] and st["gesperrt"] != bool(deckel["gesperrt"]):
+            api.post("/team/block" if deckel["gesperrt"] else "/team/unblock", {"team_id": st["team_id"]})
+            st["gesperrt"] = bool(deckel["gesperrt"])
+            log(f"  Gruppe Azubis {'GESPERRT' if st['gesperrt'] else 'FREIGEGEBEN'}")
+
+        def budget(sam, i):
+            return kigw.tagesbudget(laufend[i], A, erhoeht.get(sam, []) if tag in zug[sam] else [])
+
+        for sam in sorted(set(zug) - set(st["keys"])):
+            alias = pseudonym(salt, "azubi", sam)
+            soll = {"max_budget": budget(sam, zug[sam][min(zug[sam])]), "models": modelle, "rpm_limit": rpm}
+            res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"], "budget_duration": "1d",
+                                             "metadata": {"rolle": "azubi"}, **soll})
+            if res.get("key"):
+                st["keys"][sam] = {**neuer_eintrag(alias, res["key"], soll, home), "zuletzt": tag}
+            log(f"  neuer Key {alias}")
+
+        for sam, a in sorted(st["keys"].items()):
+            kigw.key_eintrag(a, home)
+            web_key_uebernehmen(api, a, neue.get(sam), "Azubi")
+            i = zug.get(sam, {}).get(tag)
+            if i is None and not V.get("klassen_zeit"):
+                continue                          # linuxmuster noch nie gelesen: niemanden aussperren
+            if i:
+                a["zuletzt"] = tag
+                key_abgleichen(api, a, {"max_budget": budget(sam, i), "models": modelle, "rpm_limit": rpm}, "Azubi")
+            if a["gesperrt"] != (i is None):
+                api.post("/key/unblock" if i else "/key/block", {"key": a["token"]})
+                a["gesperrt"] = i is None
+                log(f"  {a['alias']} {'freigegeben' if i else 'gesperrt'}")
+            grund = deckel["gesperrt"] or "Termin" if i else "heute kein Termin"
+            f = laufend.get(i, {})                # für „Mein KI-Zugang“ und die Seiten der Lehrkräfte
+            a["heute"] = {"datum": tag, "aktiv": bool(i and not deckel["gesperrt"]), "grund": grund, "freigabe": i,
+                          "titel": f.get("titel") or i or "", "lehrkraft": f.get("lehrkraft", "")}
+            a["tage"] = sorted(zug.get(sam, {}))[:10]
+
+        # länger als ein Jahr ohne Freigabe: Key löschen und den Azubi vergessen (Buchungen bleiben unter dem Pseudonym)
+        grenze = (heute - dt.timedelta(days=VERGESSEN)).isoformat()
+        for sam in [s for s, a in st["keys"].items() if s not in zug and a.get("zuletzt", tag) < grenze]:
+            api.post("/key/delete", {"keys": [st["keys"][sam]["token"]]})
+            log(f"  {st['keys'].pop(sam)['alias']} seit über einem Jahr ohne Freigabe - Key gelöscht")
+
+        # Umstieg von 1.0.0-rc4: erst wenn die neuen Keys stehen, die Gruppen der alten Keys sperren
+        for i, g in sorted(state.items()):
+            for a in g.get("azubis", {}).values():
+                kigw.key_eintrag(a, False)
+            bereit = i not in laufend or V.get("klassen_zeit")
+            if g.get("team_id") and not g.get("team_gesperrt") and bereit:
+                api.post("/team/block", {"team_id": g["team_id"]})
+                g["team_gesperrt"] = True
+                log(f"  alte Keys der Gruppe {i} gesperrt")
+    finally:                                      # auch bei einem Abbruch: schon angelegte Keys nicht vergessen
+        if not probelauf:
+            kigw.json_schreiben(kigw.AZUBIS, st, 0o640)
+            if state:
+                kigw.json_schreiben(kigw.STATE, state, 0o640)
+    if probelauf:
+        return
+
+    tagebuch_fuehren(heute, {sam: zug[sam][tag] for sam in aktiv if sam in st["keys"]}, st["keys"], V, laufend, A, erhoeht)
+
+    inhalt = {}
+    for sam, t in zug.items() if home else ():
+        a = st["keys"].get(sam)
+        if a:
+            inhalt[f"{sam}.txt"] = zugangstext(S, api_url, a.get("key") or ohne_klartext(api_url), sorted(t), budget(sam, t[min(t)]))
+    pdir = ordner(os.path.join(kigw.KEYDIR, "azubis"))
+    for name, text in inhalt.items():
+        schreibe(os.path.join(pdir, name), text)
+    for o in os.listdir(kigw.KEYDIR):             # auch die Ordner je Freigabe bis 1.0.0-rc4
+        if o == "lehrkraefte" or not os.path.isdir(os.path.join(kigw.KEYDIR, o)):
+            continue
+        for f in os.listdir(os.path.join(kigw.KEYDIR, o)):
+            if f.endswith(".txt") and not (o == "azubis" and f in inhalt):
+                os.remove(os.path.join(kigw.KEYDIR, o, f))
+
+
+def tagebuch_fuehren(heute, gilt, keys, V, laufend, A, erhoeht):
+    """Für die Abrechnung festhalten, wer heute für wen freigegeben und erhöht hat. Nimmt die Lehrkraft den Tag
+    später zurück, bleibt der Eintrag stehen. Gibt ihn danach jemand anderes frei, zählt der Tag zu dieser Lehrkraft."""
+    buch = kigw.lade_tagebuch(heute)
+    vorher = json.dumps(buch, sort_keys=True)
+    b = buch.setdefault(heute.isoformat(), {"f": {}, "a": {}, "e": {}})
+    for sam, i in gilt.items():
+        alias, f = keys[sam]["alias"], laufend[i]
+        b["f"][i] = [f.get("titel") or i, f.get("lehrkraft") or "–"]
+        b["a"][alias] = [V["azubis"][sam]["klasse"], i, kigw.freigabe_budget(f, A)]
+        if erhoeht.get(sam):
+            b["e"][alias] = [[e["name"], e["um"]] for e in erhoeht[sam]]
+    if b["a"] and json.dumps(buch, sort_keys=True) != vorher:
+        kigw.json_schreiben(kigw.tagebuch_pfad(heute), buch, 0o640)
 
 
 def lehrkraefte_abgleichen(S, V, web, api, salt, api_url, probelauf, jetzt):
@@ -362,7 +476,6 @@ def umsetzen(args, heute):
     host = S["https"]["hostname"] or S["verteilung"]["adresse"]
     api_url = f"https://{host}/v1"
     A = S["azubis"]
-    modelle = modelle_fuer(S, "azubis")
 
     if not os.path.exists(kigw.SALTFILE):
         with open(os.open(kigw.SALTFILE, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
@@ -402,112 +515,7 @@ def umsetzen(args, heute):
         f"Woche {deckel['woche']:.2f}/{deckel['woche_max']:.2f} €"
         + (f" - {deckel['gesperrt']}" if deckel["gesperrt"] else ""))
 
-    erhoehungen = web.get("erhoehungen", {})
-    rpm = int(A["rpm"])
-    home = S["verteilung"]["home"]
-    neue = web.get("neue_keys", {})
-
-    def gruppe(st, gesperrt):
-        if st["team_id"] and st["team_gesperrt"] != gesperrt:
-            api.post("/team/block" if gesperrt else "/team/unblock", {"team_id": st["team_id"]})
-            st["team_gesperrt"] = gesperrt
-            log(f"  Gruppe {'GESPERRT' if gesperrt else 'FREIGEGEBEN'}")
-
-    def dateien(i, inhalt):
-        if args.probelauf or not (inhalt or os.path.isdir(os.path.join(kigw.KEYDIR, i))):
-            return
-        pdir = ordner(os.path.join(kigw.KEYDIR, i))
-        for name, text in inhalt.items():
-            schreibe(os.path.join(pdir, name), text)
-        for f in os.listdir(pdir):
-            if f.endswith(".txt") and f not in inhalt:
-                os.remove(os.path.join(pdir, f))
-
-    try:
-        for i, st in sorted(state.items()):           # beendet: Gruppe zu, Keys und Buchungen bleiben für die Abrechnung
-            for sam, a in st["azubis"].items():
-                kigw.key_eintrag(a, home)
-                web_key_uebernehmen(api, a, neue.get(i, {}).get(sam), i)
-            if i not in laufend:
-                gruppe(st, True)
-                st["heute"] = {"datum": heute.isoformat(), "aktiv": False, "grund": "beendet"}
-                st["tage"] = []
-                dateien(i, {})
-
-        for i, f in sorted(laufend.items()):
-            if not kigw.NAME_RE.match(i):             # Kennung wird Ordnername
-                continue
-            st = state.setdefault(i, {"team_id": None, "team_gesperrt": None, "azubis": {}})
-            tage = sorted(t for t in kigw.freigabe_tage(web, i, f) if t >= heute)
-            bereit = verzeichnis.bereit(V, f)
-            aktiv, grund = heute in tage, "Termin" if heute in tage else "heute kein Termin"
-            if aktiv and deckel["gesperrt"]:
-                aktiv, grund = False, deckel["gesperrt"]
-            elif aktiv and not bereit and st["team_gesperrt"] is not False:
-                # laufende Gruppen bleiben offen, neue erst mit bekannten Azubis
-                aktiv, grund = False, "Azubis werden noch aus linuxmuster geladen"
-            log(f"Freigabe {i}: {'AKTIV' if aktiv else 'inaktiv'} am {heute} ({grund})")
-            st["heute"] = {"datum": heute.isoformat(), "aktiv": aktiv, "grund": grund}     # für „Mein KI-Zugang“
-            st["tage"] = [t.isoformat() for t in tage[:10]]
-
-            info = st.setdefault("info", {})          # für die Abrechnung, bleibt nach dem Ende erhalten
-            info["titel"] = f.get("titel") or i
-            info["lehrkraefte"] = [f["lehrkraft"]] if f.get("lehrkraft") else info.get("lehrkraefte", [])
-            mitglieder = None
-            if bereit:
-                mitglieder = verzeichnis.mitglieder(V, f)
-                log(f"  {len(mitglieder)} Azubis")
-                info["klassen"] = sorted(set(info.get("klassen", [])) | {p["klasse"] for p in mitglieder.values() if p["klasse"]})
-
-            if mitglieder and not st["team_id"]:
-                res = api.post("/team/new", {"team_alias": i, "models": modelle})
-                st["team_id"] = res.get("team_id")
-                st["modelle"] = modelle
-                log(f"  Team angelegt: {st['team_id']}")
-            if st["team_id"] and st.get("modelle") != modelle:
-                api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
-                st["modelle"] = modelle
-
-            tagesbudget = kigw.freigabe_budget(f, A)
-            for sam, p in sorted((mitglieder or {}).items()):
-                a = st["azubis"].get(sam)
-                if a is None:
-                    alias = pseudonym(salt, i, sam)
-                    soll = {"max_budget": tagesbudget, "models": modelle, "rpm_limit": rpm}
-                    res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"],
-                                                     "budget_duration": "1d",
-                                                     "metadata": {"projekt": i, "klasse": p["klasse"]}, **soll})
-                    if res.get("key"):
-                        st["azubis"][sam] = neuer_eintrag(alias, res["key"], soll, home)
-                    log(f"  neuer Key {alias} (Klasse {p['klasse']})")
-                elif a["gesperrt"]:
-                    api.post("/key/unblock", {"key": a["token"]})
-                    a["gesperrt"] = False
-                    log(f"  {a['alias']} wieder dabei - Key freigegeben")
-
-            for sam, a in st["azubis"].items():
-                if mitglieder is not None and sam not in mitglieder and not a["gesperrt"]:
-                    api.post("/key/block", {"key": a["token"]})
-                    a["gesperrt"] = True
-                    log(f"  {a['alias']} nicht mehr dabei - Key gesperrt")
-
-            # Tagesbudget: Erhöhung durch die Lehrkraft gilt nur am Tag, an dem sie gemacht wurde
-            for sam, a in st["azubis"].items():
-                if a["gesperrt"]:
-                    continue
-                e = erhoehungen.get(i, {}).get(sam)
-                budget = max(float(e["budget"]), tagesbudget) if e and e.get("datum") == heute.isoformat() else tagesbudget
-                a.setdefault("max_budget", a.pop("budget", tagesbudget))
-                key_abgleichen(api, a, {"max_budget": budget, "models": modelle, "rpm_limit": rpm}, i)
-
-            gruppe(st, not aktiv)
-            dateien(i, {f"{sam}.txt": zugangstext(info["titel"], S, api_url, a.get("key") or ohne_klartext(api_url),
-                                                  tage, heute, tagesbudget)
-                        for sam, a in st["azubis"].items() if home and not a["gesperrt"]})
-    finally:                                      # auch bei einem Abbruch: schon angelegte Keys nicht vergessen
-        if not args.probelauf:
-            kigw.json_schreiben(kigw.STATE, state, 0o640)
-
+    azubis_abgleichen(S, V, web, alt, laufend, api, salt, api_url, args.probelauf, heute, deckel, state)
     lehrkraefte_abgleichen(S, V, web, api, salt, api_url, args.probelauf, jetzt)
 
     if not args.probelauf:

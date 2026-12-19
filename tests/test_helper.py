@@ -275,9 +275,13 @@ def test_loeschfrist_aus(datenbank):
 def test_loeschfrist_archiviert_und_loescht(datenbank):
     import datetime as dt
     einstellungen(lambda s: s["datenschutz"].update(einzelbuchungen_monate=3))
+    for m in (8, 9):
+        kigw.json_schreiben(kigw.tagebuch_pfad(dt.date(2026, m, 1)), {})
     assert helper.aufraeumen(dt.date(2026, 12, 18)) == "42 Einzelbuchungen vor 01.09.2026 gelöscht."
     archiv = json.load(open(kigw.ARCHIV))
     assert sorted(archiv) == ["2026-05", "2026-06", "2026-07", "2026-08"]
+    import os
+    assert [f for f in os.listdir(kigw.STATEDIR) if f.startswith("tagebuch")] == ["tagebuch-2026-09.json"]
     assert archiv["2026-06"] == [{"projekt": "p_ki_06", "kosten": 1.0}]
     (loeschen,) = [b for b in datenbank if b.startswith("delete")]
     assert loeschen.startswith('delete from "LiteLLM_SpendLogs" where "startTime" < \'2026-08-31 2')   # UTC

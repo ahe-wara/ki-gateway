@@ -19,19 +19,20 @@ function herunterladen(){var a=document.createElement('a');
 {% else %}
 <div class="karte"><h1>Mein KI-Zugang</h1>
 {% if not karten %}<p>{% if session.lehrkraft %}Für Ihr Konto gibt es noch keinen Lehrkräfte-Key. Er entsteht wenige Minuten
-nach der Freigabe durch die IT.{% else %}Für dich gibt es gerade keine Freigabe. Sobald deine Lehrkraft deine Klasse
-freigibt, erscheint dein Zugang hier.{% endif %}</p>
-{% else %}<p class="hinweis">Jeder Zugang hat einen eigenen Key. Er gilt nur an den freigegebenen Tagen und nur bis zum Tagesbudget.</p>{% endif %}
+nach der Freigabe durch die IT.{% else %}Für dich gibt es noch keinen Zugang. Er erscheint hier, sobald eine Lehrkraft deine Klasse
+freigibt.{% endif %}</p>
+{% else %}<p class="hinweis">{% if session.lehrkraft %}Ihr persönlicher Key.{% else %}Du hast einen Key für alles. Er bleibt gleich und funktioniert an den freigegebenen Tagen bis zum Tagesbudget.{% endif %}</p>{% endif %}
 </div>
 {% for k in karten %}
-<div class="karte"><h2>{% if k.lehrkraft %}Lehrkräfte-Zugang{% else %}{{ k.titel }}{% endif %}
+<div class="karte"><h2>{% if k.lehrkraft %}Lehrkräfte-Zugang{% else %}Dein Zugang{% endif %}
  {% if k.frei %}<span class="status an">heute freigegeben</span>{% elif k.frei == false %}<span class="status aus">heute gesperrt</span>{% endif %}</h2>
 {% if k.grund and not k.frei %}<p class="hinweis">{{ k.grund }}</p>{% endif %}
+{% if k.titel %}<div class="feld"><label>Heute</label><span>{{ k.titel }}{% if k.von %} <span class="hinweis">({{ k.von }})</span>{% endif %}</span></div>{% endif %}
 {% if not k.lehrkraft %}<div class="feld"><label>Freigegebene Tage</label><span>{% for t in k.tage %}{{ t.strftime('%d.%m.') }}{% if not loop.last %}, {% endif %}{% else %}keine weiteren{% endfor %}</span></div>{% endif %}
-{% if k.budget %}<div class="feld"><label>{% if k.lehrkraft %}Budget diesen Monat{% else %}Budget heute{% endif %}</label><span>
+{% if k.budget and (k.lehrkraft or k.titel) %}<div class="feld"><label>{% if k.lehrkraft %}Budget diesen Monat{% else %}Budget heute{% endif %}</label><span>
 {% set anteil = ((k.spend or 0) / k.budget * 100) if k.budget else 0 %}
 <span class="balken"><span class="{{ 'voll' if anteil >= 100 else 'knapp' if anteil >= 75 else '' }}" style="width:{{ [anteil, 100]|min|round(0) }}%"></span></span>
-{{ '%.2f'|format(k.spend or 0) }} von {{ '%.2f'|format(k.budget) }} € verbraucht</span></div>{% endif %}
+{{ (k.spend or 0)|euro }} von {{ k.budget|euro }} € verbraucht</span></div>{% endif %}
 <div class="feld"><label>API-Adresse</label><code>{{ api }}</code></div>
 <div class="feld"><label>Modell</label><span><code>{{ k.modelle[0] if k.modelle else 'schul-modell' }}</code>{% if k.modelle[1:] %} <span class="hinweis">(auch: {{ k.modelle[1:]|join(', ') }})</span>{% endif %}</span></div>
 <div class="feld"><label>Key</label><span>{% if k.abgeholt %}<code>{{ k.maske }}</code>{% else %}<span class="hinweis">noch nicht angezeigt</span>{% endif %}</span></div>

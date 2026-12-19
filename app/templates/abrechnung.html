@@ -11,16 +11,21 @@
 <div class="deckel" style="margin:1.3rem 0 .4rem">
 <div>Kosten im Monat<br><b style="font-size:1.8rem;color:var(--magenta-d)">{{ summe|euro_genau }} €</b></div>
 <div>Anfragen<br><b style="font-size:1.8rem;color:#000">{{ anfragen }}</b></div>
-<div>Freigaben mit Nutzung<br><b style="font-size:1.8rem;color:#000">{{ projekte|length }}</b></div>
+<div>Freigegebenes Budget<br><b style="font-size:1.8rem;color:#000">{{ freigegeben|euro_genau }} €</b></div>
 </div></div>
-<div class="karte"><h2>Nach Freigabe</h2>
-{% if projekte %}<table class="liste"><tr><th>Freigabe</th><th>Lehrkraft</th><th>Klassen</th>
-<th style="text-align:right">Personen</th><th style="text-align:right">Tage</th><th style="text-align:right">Anfragen</th><th style="text-align:right">Kosten</th></tr>
-{% for p in projekte %}<tr><td><b>{{ p.projekt }}</b>{% if p.kennung and p.kennung != p.projekt %}<br><span class="hinweis">{{ p.kennung }}</span>{% endif %}</td><td>{{ p.lehrkraefte or '–' }}</td><td>{{ p.klassen or '–' }}</td>
+<div class="karte"><h2>Nach Klasse und Lehrkraft</h2>
+{% if projekte %}<table class="liste"><tr><th>Klasse</th><th>Lehrkraft</th><th>Freigabe</th>
+<th style="text-align:right">Personen</th><th style="text-align:right">Tage</th><th style="text-align:right">Anfragen</th><th style="text-align:right">Budget</th><th style="text-align:right">Verbraucht</th></tr>
+{% for p in projekte %}<tr><td><b>{{ p.klassen or '–' }}</b></td><td>{{ p.lehrkraefte or '–' }}</td><td>{{ p.projekt }}</td>
 <td style="text-align:right">{{ p.azubis }}</td><td style="text-align:right">{{ p.tage }}</td><td style="text-align:right">{{ p.anfragen }}</td>
-<td style="text-align:right;white-space:nowrap"><b>{{ p.kosten|euro_genau }} €</b></td></tr>{% endfor %}
-<tr><td colspan="5"><b>Summe</b></td><td style="text-align:right"><b>{{ anfragen }}</b></td><td style="text-align:right;white-space:nowrap"><b>{{ summe|euro_genau }} €</b></td></tr>
+<td style="text-align:right;white-space:nowrap">{% if p.einzeln %}{{ p.budget|euro_genau }} €{% else %}–{% endif %}</td>
+<td style="text-align:right;white-space:nowrap"><b>{{ p.kosten|euro_genau }} €</b></td></tr>
+{% if p.einzeln %}<tr><td colspan="8" style="border-top:0;padding-top:0"><details><summary class="hinweis" style="cursor:pointer">Einzelne Tage</summary>
+<table class="liste">{% for e in p.einzeln %}<tr><td>{{ e.tag[8:] }}.{{ e.tag[5:7] }}.</td><td>{{ e.aktion }}</td><td>{{ e.titel }}</td><td>{{ e.azubis }} Azubis</td>
+<td style="text-align:right">Budget {{ e.budget|euro_genau }} €</td><td style="text-align:right">verbraucht {{ e.kosten|euro_genau }} €</td></tr>{% endfor %}</table></details></td></tr>{% endif %}{% endfor %}
+<tr><td colspan="5"><b>Summe</b></td><td style="text-align:right"><b>{{ anfragen }}</b></td><td></td><td style="text-align:right;white-space:nowrap"><b>{{ summe|euro_genau }} €</b></td></tr>
 </table>{% else %}<p>In diesem Monat gab es keine Nutzung.</p>{% endif %}
-<p class="hinweis">Personen = Anzahl Keys mit mindestens einer Anfrage (Azubis bzw. Lehrkräfte), Tage = Tage mit Nutzung. Keine Schülernamen.
+<p class="hinweis">Budget = was höchstens ausgegeben werden durfte (Freigaben und Erhöhungen). Bis zum Budget der Freigabe zählt der Verbrauch eines
+Azubis zu der Lehrkraft, die freigegeben hat, darüber zu der, die erhöht hat. Personen und Tage zählen nur mit Nutzung. Keine Namen von Azubis.
 Die Kosten sind die Beträge, die der Anbieter pro Anfrage meldet, oder nach den eingetragenen Euro-Preisen berechnet; Beträge unter 1 € mit vier Nachkommastellen.</p></div>
 {% endblock %}

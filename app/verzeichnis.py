@@ -98,6 +98,27 @@ def mitglieder(V, f):
             if p["ok"] and s not in ohne and (s in dazu or p["klasse"] in klassen or p.get("frueher") in klassen)}
 
 
+def zugaenge(V, web, laufend, heute, alt=None):
+    """Welche Freigabe gilt für wen an welchem Tag: {sam: {"JJJJ-MM-TT": kennung}}, pro Azubi und Tag genau eine.
+    Zuerst die Freigabe der eigenen Klasse, sonst die früheste, in die der Azubi einzeln aufgenommen ist."""
+    bel, erg = kigw.belegung(web, heute, alt), {}
+    reihe = sorted(laufend.items(), key=lambda x: (x[1].get("angelegt") or "", x[0]))
+    for einzeln in (False, True):
+        for i, f in reihe:
+            tage = [t.isoformat() for t in kigw.freigabe_tage(web, i, f) if t >= heute]
+            for s, p in mitglieder(V, f).items():
+                klassen = {p["klasse"], p.get("frueher")} & set(f.get("klassen", []))
+                if einzeln and s in f.get("dazu", []):
+                    gilt = tage
+                elif not einzeln:
+                    gilt = [t for t in tage if any(bel.get(k, {}).get(t) == i for k in klassen)]
+                else:
+                    continue
+                for t in gilt:
+                    erg.setdefault(s, {}).setdefault(t, i)
+    return erg
+
+
 def bereit(V, f):
     """Sind alle Klassen und einzelnen Azubis der Freigabe schon einmal geladen?"""
     return set(f.get("klassen", [])) <= set(V["geladen"]) and set(f.get("dazu", [])) <= set(V["azubis"])

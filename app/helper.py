@@ -482,6 +482,14 @@ def psql(befehl):
     return run(COMPOSE + ["exec", "-T", "db", "psql", "-U", "litellm", "-d", "litellm", "-tAq", "-c", befehl], timeout=1800)
 
 
+def tagebuecher_loeschen(grenze):
+    """Tagebücher der Abrechnung (Pseudonyme je Tag) vor der Löschfrist entfernen: Ihr Inhalt steckt summiert im Archiv."""
+    for name in os.listdir(kigw.STATEDIR):
+        m = re.fullmatch(r"tagebuch-(\d{4}-\d\d)\.json", name)
+        if m and m.group(1) < f"{grenze:%Y-%m}":
+            os.remove(os.path.join(kigw.STATEDIR, name))
+
+
 def aufraeumen(heute=None):
     """Löschfrist: Einzelbuchungen älter als die eingestellten Monate löschen, vorher Monatssummen archivieren."""
     monate = int(kigw.lade_settings()["datenschutz"]["einzelbuchungen_monate"] or 0)
@@ -491,6 +499,7 @@ def aufraeumen(heute=None):
     grenze_utc = dt.datetime.combine(grenze, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
     aeltester = psql('select min("startTime") from "LiteLLM_SpendLogs"').strip()
     if not aeltester or dt.datetime.fromisoformat(aeltester[:19]) >= grenze_utc:
+        tagebuecher_loeschen(grenze)
         return f"Nichts zu löschen (Einzelbuchungen ab {grenze:%m.%Y} bleiben)."
     archiv = kigw.lade_archiv()
     monat = dt.date.fromisoformat(aeltester[:7] + "-01")
@@ -507,6 +516,7 @@ def aufraeumen(heute=None):
     bedingung = f'"startTime" < \'{zeit}\''
     n = int(psql(f'select count(*) from "LiteLLM_SpendLogs" where {bedingung}').strip() or 0)  # noqa: S608
     psql(f'delete from "LiteLLM_SpendLogs" where {bedingung}')  # noqa: S608
+    tagebuecher_loeschen(grenze)
     log(f"Löschfrist {monate} Monate: {n} Einzelbuchungen vor {grenze:%d.%m.%Y} gelöscht, Monatssummen archiviert")
     return f"{n} Einzelbuchungen vor {grenze:%d.%m.%Y} gelöscht."
 

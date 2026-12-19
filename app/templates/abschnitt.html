@@ -164,7 +164,7 @@ Die Frist mit dem Datenschutzbeauftragten abstimmen.</p>
 Dafür ist auf dem linuxmuster-Server nichts nötig. Dieser Schritt ist optional.</p></div>
 <div class="karte"><h2>Zusätzlich: Zugangsdateien in die Home-Laufwerke</h2>
 <p class="hinweis">Mit dem Skript auf dem linuxmuster-Server holt der Server alle 5 Minuten die Zugangsdateien vom Gateway ab und legt sie als
-<code>KI-Zugang-&lt;kennung&gt;.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
+<code>KI-Zugang-azubis.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
 Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und den Zeitpunkt des Abrufs ablegen.
 Er verbindet sich per SSH auf Port <b>{{ ssh_port }}</b> des Gateways (Firewall dazwischen: freigeben).</p>
 <p class="hinweis">Dafür muss das Gateway die Keys im Klartext aufbewahren. Ohne diese Option speichert es nur Prüfsummen.</p>

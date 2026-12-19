@@ -24,7 +24,8 @@ WEBDIR = f"{BASIS}/web"                  # gehört kiweb: alles, was die Web-Obe
 SETTINGS = f"{WEBDIR}/settings.json"
 WEBDATA = f"{WEBDIR}/web.json"           # Termine und Budget-Erhöhungen (Seite „KI-Zugang“)
 STATEDIR = f"{BASIS}/state"              # von kisync geschrieben
-STATE = f"{STATEDIR}/state.json"
+STATE = f"{STATEDIR}/state.json"          # Gruppen bis 1.0.0-rc4 (Keys je Freigabe), nur noch für die Abrechnung
+AZUBIS = f"{STATEDIR}/azubis.json"        # ein Key je Azubi: Pseudonym, Prüfsumme, heutiger Stand (schreibt kisync)
 LEHRKRAEFTE = f"{STATEDIR}/lehrkraefte.json"
 DECKEL = f"{STATEDIR}/deckel.json"
 VERZEICHNIS = f"{STATEDIR}/verzeichnis.json"          # Klassennamen, Azubis laufender Freigaben (schreibt kisync)
@@ -184,8 +185,33 @@ def laufende(web, heute, alt=None):
     return {i: f for i, f in freigaben(web, alt).items() if any(t >= heute for t in freigabe_tage(web, i, f))}
 
 
+def belegung(web, ab, alt=None):
+    """Pro Klasse und Tag gilt eine Freigabe: {klasse: {"JJJJ-MM-TT": kennung}} für Tage ab `ab`.
+    Wer zuerst da war, steht in web.json unter "klassentage" (schreibt die Web-Oberfläche bei jeder Änderung).
+    Gibt die erste Lehrkraft den Tag zurück, rückt die nächste Freigabe mit diesem Tag nach."""
+    erster, erg = web.get("klassentage", {}), {}
+    for i, f in sorted(freigaben(web, alt).items(), key=lambda x: (x[1].get("angelegt") or "", x[0])):
+        tage = [t.isoformat() for t in freigabe_tage(web, i, f) if t >= ab]
+        for k in f.get("klassen", []):
+            for t in tage:
+                if t not in erg.setdefault(k, {}) or erster.get(k, {}).get(t) == i:
+                    erg[k][t] = i
+    return {k: v for k, v in erg.items() if v}
+
+
+def belegt_von(bel, fg, klassen, tag, ausser=None):
+    """Klassen, die an dem Tag schon jemand anderes freigegeben hat: {klasse: Lehrkraft}."""
+    wer = {k: bel.get(k, {}).get(tag) for k in klassen}
+    return {k: fg[i].get("lehrkraft") or fg[i].get("titel") or i for k, i in wer.items() if i and i != ausser and i in fg}
+
+
 def freigabe_budget(f, A):
     return min(float(f.get("budget") or A["tagesbudget"]), float(A["max_tagesbudget"]))
+
+
+def tagesbudget(f, A, erhoehungen):
+    """Budget eines Azubis heute: Budget der Freigabe und Erhöhungen [{"name", "um"}], zusammen bis zur Obergrenze."""
+    return round(min(freigabe_budget(f, A) + sum(float(e["um"]) for e in erhoehungen), float(A["max_tagesbudget"])), 2)
 
 
 def key_token(key):
@@ -446,33 +472,116 @@ def lade_archiv():
         return {}
 
 
+def tagebuch_pfad(monat):
+    """Wer an welchem Tag für wen freigegeben und erhöht hat, ein Monat je Datei (schreibt kisync):
+    {"JJJJ-MM-TT": {"f": {kennung: [titel, lehrkraft]}, "a": {pseudonym: [klasse, kennung, budget]},
+                    "e": {pseudonym: [[lehrkraft, um], ...]}}}"""
+    return f"{STATEDIR}/tagebuch-{monat:%Y-%m}.json"
+
+
+def lade_tagebuch(monat):
+    try:
+        with open(tagebuch_pfad(monat)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def aufteilen(kosten, budget, erhoehungen):
+    """Kosten eines Azubis an einem Tag: bis zum Budget der Freigabe zu deren Lehrkraft, darüber der Reihe nach zu
+    den Lehrkräften, die erhöht haben. Was darüber hinausgeht (letzte laufende Anfrage), zählt zum letzten Anteil."""
+    teile = [budget] + [um for _, um in erhoehungen]
+    erg = []
+    for n, teil in enumerate(teile):
+        anteil = kosten if n == len(teile) - 1 else min(kosten, teil)
+        erg.append(anteil)
+        kosten -= anteil
+    return erg
+
+
+def buchungen(dienst, von, bis):
+    """Summen je Gruppe, Key und Tag: [(team_id, gruppe, pseudonym, datum, anfragen, tokens, kosten)]."""
+    utc = lambda d: dt.datetime.combine(d, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return sql(dienst,
+               'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), '
+               'coalesce(s.metadata->>\'user_api_key_alias\', s.api_key), '
+               '(s."startTime" at time zone \'UTC\' at time zone \'Europe/Berlin\')::date, count(*), '
+               'coalesce(sum(s.prompt_tokens),0) + coalesce(sum(s.completion_tokens),0), coalesce(sum(s.spend),0) '
+               'from "LiteLLM_SpendLogs" s left join "LiteLLM_TeamTable" t on t.team_id = s.team_id '
+               'where s."startTime" >= %s and s."startTime" < %s group by 1, 2, 3, 4', (utc(von), utc(bis)))
+
+
+def verbrauch_heute(dienst, heute):
+    """Kosten je Pseudonym heute (LiteLLM bucht mit bis zu einer Minute Verzug)."""
+    erg = {}
+    for _, _, alias, _, _, _, kosten in buchungen(dienst, heute, heute + dt.timedelta(days=1)):
+        erg[alias] = erg.get(alias, 0.0) + float(kosten)
+    return erg
+
+
 def monatsabrechnung(dienst, monat):
-    """Kosten eines Monats nach Projekt. Monate, deren Einzelbuchungen gelöscht sind, kommen aus dem Archiv."""
+    """Kosten eines Monats nach Klasse und Lehrkraft, darin je Tag, was freigegeben, erhöht und verbraucht wurde.
+    Gruppen ohne Tagebuch (Lehrkräfte-Keys, IT, Keys je Freigabe bis 1.0.0-rc4) stehen als eine Zeile je Gruppe da.
+    Monate, deren Einzelbuchungen gelöscht sind, kommen aus dem Archiv."""
     archiv = lade_archiv()
     if f"{monat:%Y-%m}" in archiv:
         return archiv[f"{monat:%Y-%m}"]
-    folgemonat = (monat + dt.timedelta(days=32)).replace(day=1)
-    utc = lambda d: dt.datetime.combine(d, dt.time()).astimezone().astimezone(dt.timezone.utc).replace(tzinfo=None)
-    zeilen = sql(dienst,
-                 'select coalesce(s.team_id, \'\'), coalesce(t.team_alias, \'\'), count(*), '
-                 'count(distinct coalesce(s.metadata->>\'user_api_key_alias\', s.api_key)), '
-                 'coalesce(sum(s.prompt_tokens),0), coalesce(sum(s.completion_tokens),0), coalesce(sum(s.spend),0), '
-                 'count(distinct (s."startTime" at time zone \'UTC\' at time zone \'Europe/Berlin\')::date) '
-                 'from "LiteLLM_SpendLogs" s left join "LiteLLM_TeamTable" t on t.team_id = s.team_id '
-                 'where s."startTime" >= %s and s."startTime" < %s group by 1, 2', (utc(monat), utc(folgemonat)))
+    buch, gebucht, rest = lade_tagebuch(monat), {}, {}
+    for team_id, gruppe, alias, tag, anfragen, tokens, kosten in buchungen(
+            dienst, monat, (monat + dt.timedelta(days=32)).replace(day=1)):
+        werte = (int(anfragen), int(tokens), float(kosten))
+        if alias in buch.get(str(tag), {}).get("a", {}):
+            gebucht[str(tag), alias] = [x + y for x, y in zip(gebucht.get((str(tag), alias), (0, 0, 0.0)), werte, strict=True)]
+        else:
+            r = rest.setdefault(team_id, {"gruppe": gruppe, "keys": set(), "tage": set(), "summe": [0, 0, 0.0]})
+            r["keys"].add(alias)
+            r["tage"].add(tag)
+            r["summe"] = [x + y for x, y in zip(r["summe"], werte, strict=True)]
+
+    zeilen = {}
+
+    def buche(klasse, lehrkraft, tag, aktion, titel, alias, budget, anfragen, tokens, kosten):
+        z = zeilen.setdefault((klasse, lehrkraft), {"projekt": set(), "keys": set(), "tage": set(), "einzeln": {}})
+        z["projekt"].add(titel)
+        if kosten or anfragen:
+            z["keys"].add(alias)
+            z["tage"].add(tag)
+        e = z["einzeln"].setdefault((tag, aktion, titel), {"tag": tag, "aktion": aktion, "titel": titel, "azubis": set(),
+                                                           "budget": 0.0, "anfragen": 0, "tokens": 0, "kosten": 0.0})
+        e["azubis"].add(alias)
+        for k, v in (("budget", budget), ("anfragen", anfragen), ("tokens", tokens), ("kosten", kosten)):
+            e[k] += v
+
+    for tag, b in buch.items():
+        for alias, (klasse, i, budget) in b.get("a", {}).items():
+            titel, lehrkraft = b["f"][i]
+            erhoeht = b.get("e", {}).get(alias, [])
+            anfragen, tokens, kosten = gebucht.get((tag, alias), (0, 0, 0.0))
+            teile = aufteilen(kosten, budget, erhoeht)
+            buche(klasse, lehrkraft, tag, "freigegeben", titel, alias, budget, anfragen, tokens, teile[0])
+            for (name, um), teil in zip(erhoeht, teile[1:], strict=True):
+                buche(klasse, name, tag, "erhöht", titel, alias, um, 0, 0, teil)
+
+    projekte = []
+    for (klasse, lehrkraft), z in zeilen.items():
+        einzeln = [{**e, "azubis": len(e["azubis"]), "budget": round(e["budget"], 2)}
+                   for _, e in sorted(z["einzeln"].items(), key=lambda x: (x[0][0], x[0][1] != "freigegeben", x[0][2]))]
+        projekte.append({"projekt": ", ".join(sorted(z["projekt"])), "kennung": "", "lehrkraefte": lehrkraft,
+                         "klassen": klasse, "azubis": len(z["keys"]), "tage": len(z["tage"]), "einzeln": einzeln,
+                         **{k: sum(e[k] for e in einzeln) for k in ("budget", "anfragen", "tokens", "kosten")}})
     try:
         with open(STATE) as f:
             st = json.load(f)
     except (OSError, ValueError):
         st = {}
     nach_team = {v.get("team_id"): (n, v) for n, v in st.items() if v.get("team_id")}
-    projekte = []
-    for team_id, alias, anfragen, keys, ein, aus, kosten, tage in zeilen:
-        name, v = nach_team.get(team_id, (alias or "ohne Projekt (IT, Tests)", {}))
+    for team_id, r in rest.items():
+        name, v = nach_team.get(team_id, (r["gruppe"] or "ohne Freigabe (IT, Tests)", {}))
         info = v.get("info", {})
+        anfragen, tokens, kosten = r["summe"]
         projekte.append({"projekt": info.get("titel") or name, "kennung": name if info.get("titel") else "",
                          "lehrkraefte": ", ".join(info.get("lehrkraefte", [])),
-                         "klassen": ", ".join(info.get("klassen", [])), "azubis": int(keys), "tage": int(tage),
-                         "anfragen": int(anfragen), "tokens": int(ein) + int(aus), "kosten": float(kosten)})
-    projekte.sort(key=lambda p: -p["kosten"])
+                         "klassen": ", ".join(info.get("klassen", [])), "azubis": len(r["keys"]), "tage": len(r["tage"]),
+                         "anfragen": anfragen, "tokens": tokens, "kosten": kosten})
+    projekte.sort(key=lambda p: (not p.get("einzeln"), p["klassen"] if p.get("einzeln") else "", -p["kosten"]))
     return projekte
