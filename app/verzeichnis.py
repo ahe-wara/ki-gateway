@@ -1,7 +1,8 @@
 """Abgleich mit linuxmuster (LDAP) für kisync. Die Steuerung jede Minute liest nur das Ergebnis (verzeichnis.json).
 
   nachts / Knopf „Jetzt aktualisieren“   Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in Freigaben
-  stündlich                              gesperrte und gelöschte Konten (Azubis in Freigaben, Lehrkräfte)
+  stündlich                              gesperrte und gelöschte Konten (Azubis in Freigaben, Lehrkräfte);
+                                         Freigaben gesperrter oder gelöschter Lehrkräfte enden damit
   sofort                                 Azubis einer Klasse, die neu in einer Freigabe steckt
 
 Gespeichert werden nur Azubis laufender Freigaben. Regeln, damit ein Fehler in linuxmuster niemanden aussperrt:
@@ -35,7 +36,7 @@ def laden():
         with open(kigw.VERZEICHNIS) as f:
             V = json.load(f)
     for k, leer in (("klassen", {}), ("azubis", {}), ("geladen", []), ("lehrkraefte", None), ("fehler", None),
-                    ("zurueckgestellt", {}), ("anforderung", "")):
+                    ("zurueckgestellt", {}), ("anforderung", ""), ("lk_weg", [])):
         V.setdefault(k, leer)
     return V
 
@@ -156,7 +157,8 @@ def viele(fehlend, vorher):
 
 def abgleichen(conn, S, V, web, laufend, was, alt, log=print):
     """Ändert V (und alt: übernommene p_ki_-Projekte). Wirft Fehler; dann verwirft der Aufrufer die Änderungen.
-    laufend() liefert die laufenden Freigaben (nach dem Prüfen der Projekte neu, ihre Klassen kommen erst dann dazu)."""
+    laufend() liefert die laufenden Freigaben (nach dem Prüfen der Projekte neu, ihre Klassen kommen erst dann dazu),
+    laufend(alle=True) auch die, deren Lehrkraft gesperrt ist."""
     basedn, t = S["ldap"]["basedn"], jetzt().isoformat(timespec="seconds")
     anforderung = web.get("abgleich_anfordern", "")
     bestaetigt = web.get("abgleich_bestaetigt", "") == anforderung != V["anforderung"]
@@ -170,6 +172,8 @@ def abgleichen(conn, S, V, web, laufend, was, alt, log=print):
         V["klassen_zeit"] = t
     if alt and (alles or "konten" in was):
         projekte_pruefen(conn, basedn, V, alt, log)
+    if alles or "konten" in was:                  # vor den Azubis: deren Bedarf hängt daran
+        web["lk_weg"] = V["lk_weg"] = freigaben_lehrkraefte(conn, basedn, V, laufend(alle=True), bestaetigt, t, log)
     klassen, einzeln = bedarf(laufend())
     vorher = V["azubis"]
     neu, leer = {}, set()
@@ -219,6 +223,31 @@ def abgleichen(conn, S, V, web, laufend, was, alt, log=print):
         if f.get("geprueft") and not f.get("bereinigt") and bereit(V, f):
             f["dazu"] = [s for s in f["dazu"] if V["azubis"][s]["klasse"] not in f["klassen"]]
             f["bereinigt"] = True
+
+
+def freigaben_lehrkraefte(conn, basedn, V, freigaben, bestaetigt, t, log):
+    """Lehrkräfte laufender Freigaben, deren Konto gesperrt oder gelöscht ist: Ihre Freigaben enden sofort, die Tage
+    sind für andere frei. Wird das Konto wieder freigegeben, gelten die restlichen Tage wieder, soweit noch frei."""
+    sams, bisher = sorted({s for f in freigaben.values() for s in f.get("lehrkraefte", [])}), set(V["lk_weg"])
+    ok = {}
+    for i in range(0, len(sams), 100):
+        oder = "".join(f"(sAMAccountName={esc(s)})" for s in sams[i:i + 100])
+        for e in suche(conn, basedn, f"(&(objectClass=user)(|{oder}))", PERSON):
+            ok[str(e.sAMAccountName).lower()] = konto_ok(e)
+    weg = {s for s in sams if not ok.get(s.lower())}
+    fehlend = {s for s in weg - bisher if s.lower() not in ok}
+    V["zurueckgestellt"].pop("freigaben", None)
+    if viele(fehlend, sams) and not bestaetigt:
+        V["zurueckgestellt"]["freigaben"] = {"anzahl": len(fehlend), "von": len(sams), "zeit": t}
+        log(f"  {len(fehlend)} von {len(sams)} Lehrkräften mit Freigaben fehlen auf einmal - zurückgestellt, siehe „System“")
+        weg -= fehlend
+    for i, f in sorted(freigaben.items()):
+        lk = set(f.get("lehrkraefte", []))
+        if lk and lk <= weg and not lk <= bisher:
+            log(f"  Freigabe {i} beendet: Konto der Lehrkraft gesperrt oder gelöscht")
+        elif lk and lk <= bisher and not lk <= weg:
+            log(f"  Freigabe {i} läuft wieder: Konto der Lehrkraft ist wieder frei")
+    return sorted(weg)
 
 
 def lehrkraefte(conn, S, V, bestaetigt, t, log):

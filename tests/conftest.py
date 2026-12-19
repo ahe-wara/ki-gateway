@@ -122,6 +122,8 @@ class FakeLDAP:
                             if any(x.lower().startswith(t) for x in (s, b[s]["vorname"], b[s]["nachname"]))]
         elif filt == "(&(objectClass=group)(sophomorixType=project))":
             self.entries = [self._projekt(cn) for cn, g in sorted(self.gruppen.items()) if g["projekt"]]
+        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(\|((\(sAMAccountName=[^)*]+\))+)\)\)", filt):
+            self.entries = [self._user(s) for s in sorted(set(self.benutzer) & set(re.findall(r"=([^)]+)\)", m.group(1))))]
         elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sAMAccountName=([^)]+)\)\)", filt):
             self.entries = [self._user(m.group(1))] if m.group(1) in self.benutzer else []
         elif filt.startswith("(&(objectClass=user)(sophomorixRole=teacher)"):

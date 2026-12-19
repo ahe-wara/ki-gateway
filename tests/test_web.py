@@ -731,6 +731,21 @@ def test_kein_erhoehen_bei_schuldeckel_und_ohne_freigabe(client, klasse_heute):
     assert erhoeht() == []
 
 
+def test_tage_einer_gesperrten_lehrkraft_sind_frei(client, klasse_heute):
+    V = json.load(open(kigw.VERZEICHNIS))
+    kigw.json_schreiben(kigw.VERZEICHNIS, {**V, "lk_weg": ["tlehrer"]})
+    anmelden(client, "admin1")
+    assert "Vorzeitig beendete Freigaben" in client.get("/system").text and "KI bei tlehrer" in client.get("/system").text
+    client.get("/logout")
+    anmelden(client, "mueller")
+    assert "nicht freigegeben" in client.get("/klasse/fi23a").text
+    client.post("/freigabe/f-mu/termine", data={"csrf": csrf(client), "aktion": "tag", "tag": tag(0)})
+    d = webdaten()
+    assert d["klassentage"]["fi23a"][tag(0)] == "f-mu" and "lk_weg" not in json.dumps(d)
+    kigw.json_schreiben(kigw.VERZEICHNIS, V)                  # Konto wieder frei: der vergebene Tag bleibt vergeben
+    assert kigw.belegung(webdaten(), dt.date.today())["fi23a"] == {tag(0): "f-mu", tag(1): "f-tl", tag(5): "f-mu"}
+
+
 def test_klassenseite_nur_fuer_lehrkraefte(client, klasse_heute):
     anmelden(client, "admin1")
     assert client.get("/klasse/fi23a").status_code == client.get("/klasse?name=fi23a").status_code == 403

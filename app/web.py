@@ -670,10 +670,12 @@ def neueste_version():
 
 def verzeichnis_stand():
     """Abgleich mit linuxmuster für die Seite „System“."""
-    V = verzeichnis.laden()
+    V, web = verzeichnis.laden(), lade_web()
     z = lambda k: dt.datetime.fromisoformat(V[k]).strftime("%d.%m.%Y %H:%M") if V.get(k) else None
     return {"alles": z("klassen_zeit"), "konten": z("konten_zeit"), "fehler": V["fehler"], "klassen": len(V["klassen"]),
-            "azubis": len(V["azubis"]), "zurueck": V["zurueckgestellt"]}
+            "azubis": len(V["azubis"]), "zurueck": V["zurueckgestellt"],
+            "lk_weg": sorted(f.get("titel") or i for i, f in kigw.freigaben(web).items() if f["lk_weg"] and any(
+                t >= dt.date.today() for t in kigw.freigabe_tage(web, i, {**f, "lk_weg": False})))}
 
 
 @app.route("/system")
@@ -1142,7 +1144,7 @@ def termine(i):
 
     def aendern(d):
         f_alt = kigw.freigaben(d)[i]
-        tage = {t.isoformat() for t in kigw.freigabe_tage(d, i, {**f_alt, "beendet": False})}
+        tage = {t.isoformat() for t in kigw.freigabe_tage(d, i, {**f_alt, "beendet": False, "lk_weg": False})}
         if aktion == "tag":
             t = dt.date.fromisoformat(f["tag"])
             if not 0 <= (t - heute).days <= 366:

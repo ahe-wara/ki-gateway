@@ -424,6 +424,7 @@ def altprojekte(state, web, A, heute):
 def mit_linuxmuster_abgleichen(S, web, alt, heute, sofort=False):
     """Verzeichnis bei Bedarf aus linuxmuster auffrischen. Klappt das nicht, gilt der letzte Stand weiter."""
     V = verzeichnis.laden()
+    web["lk_weg"] = V["lk_weg"]
     offen = any(not f.get("geprueft") and not f.get("beendet") for f in alt.values())
     was = {"alles"} if sofort else verzeichnis.faellig(V, web, S, kigw.laufende(web, heute, alt), offen)
     if not was:
@@ -434,7 +435,8 @@ def mit_linuxmuster_abgleichen(S, web, alt, heute, sofort=False):
         verzeichnis.aufraeumen(neu, kigw.laufende(web, heute, alt))
         conn = kigw.ldap_dienst(S, DIENST)
         try:
-            verzeichnis.abgleichen(conn, S, neu, web, lambda: kigw.laufende(web, heute, neu_alt), was, neu_alt, log)
+            verzeichnis.abgleichen(conn, S, neu, web, lambda alle=False: kigw.laufende(
+                {**web, "lk_weg": []} if alle else web, heute, neu_alt), was, neu_alt, log)
         finally:
             conn.unbind()
         neu["fehler"] = None
@@ -486,6 +488,7 @@ def umsetzen(args, heute):
     web = json.load(open(kigw.WEBDATA)) if os.path.exists(kigw.WEBDATA) else {}
     alt = altprojekte(state, web, A, heute)
     V, alt = mit_linuxmuster_abgleichen(S, web, alt, heute, args.abgleich)
+    web["lk_weg"] = V["lk_weg"]                   # nur im Speicher; die Web-Oberfläche liest es aus verzeichnis.json
     laufend = kigw.laufende(web, heute, alt)
     verzeichnis.aufraeumen(V, laufend)
     if not args.probelauf:                        # vor den Keys: auch nach einem Fehler dort gilt der neue Stand

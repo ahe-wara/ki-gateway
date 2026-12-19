@@ -2,6 +2,13 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc6
+
+- **Freigaben enden mit dem Konto der Lehrkraft:** Ist es in linuxmuster gesperrt oder gelöscht, enden ihre Freigaben bei der nächsten
+  stündlichen Prüfung oder sofort mit „Jetzt aktualisieren“. Die Tage sind für andere frei, „System“ nennt die beendeten Freigaben.
+  Wird das Konto wieder freigegeben, gelten die restlichen Tage wieder, soweit sie niemand übernommen hat. Fehlen viele Konten auf
+  einmal, bestätigt erst ein Admin.
+
 ## 1.0.0-rc5
 
 **Beim Update bekommt jeder Azubi einmal einen neuen Key** und holt ihn unter „Mein KI-Zugang“ ab; die bisherigen Keys (einer je Freigabe)

@@ -341,7 +341,7 @@ def test_jede_minute_ohne_ldap_und_wann_gesucht_wird(lauf, projekt, ldap, heute)
     assert ldap.filter == []
     lauf.spaeter(0.2)
     lauf(heute)
-    assert len(ldap.filter) == 2 and not any("AdminClass" in f for f in ldap.filter)      # stündlich nur Konten
+    assert len(ldap.filter) == 3 and not any("AdminClass" in f for f in ldap.filter)      # stündlich nur Konten
     lauf.spaeter(17)                                          # 02:06
     lauf(heute)
     assert any("AdminClass=fi23a" in f for f in ldap.filter)
@@ -465,6 +465,48 @@ def test_klasse_umbenannt_azubis_bleiben(lauf, projekt, ldap, heute):
     freigabe(projekt, [heute], ["fi24a"])
     api = lauf(heute)
     assert len(api.pfade("/key/generate")) == 1 and api.pfade("/key/block") == []
+
+
+# ---------------------------------------------------------------- Freigaben gesperrter oder gelöschter Lehrkräfte
+@pytest.mark.parametrize("aenderung", [{"status": "L"}, {"uac": 514}, None])
+def test_freigabe_endet_mit_dem_konto_der_lehrkraft(lauf, projekt, ldap, heute, aenderung):
+    ldap.person("mueller", rolle="teacher")
+    freigabe("f-mu", [heute], ["fi23b"], lehrkraefte=["mueller"])
+    lauf(heute)
+    ldap.benutzer["tlehrer"].update(aenderung) if aenderung else ldap.benutzer.pop("tlehrer")
+    assert lauf(heute).aufrufe == []                          # geprüft wird stündlich
+    lauf.spaeter(1)
+    api = lauf(heute)
+    assert sorted(b["key"] for b in api.pfade("/key/block")) == sorted(tok(s)["key"] for s in ("anna", "ben"))
+    assert not keys()["cem"]["gesperrt"] and verz()["lk_weg"] == ["tlehrer"] and set(verz()["azubis"]) == {"cem"}
+    web = json.load(open(kigw.WEBDATA))
+    assert "lk_weg" not in web and "fi23a" not in kigw.belegung(web, heute)            # Tage sind für andere frei
+    assert "anna" not in json.dumps(web) and lauf(heute).aufrufe == []
+    ldap.person("tlehrer", rolle="teacher")                   # Konto wieder da: restliche Tage gelten wieder
+    lauf.spaeter(1)
+    assert len(lauf(heute).pfade("/key/unblock")) == 2 and verz()["lk_weg"] == []
+
+
+def test_projekt_mit_zweiter_lehrkraft_laeuft_weiter(lauf, projekt, ldap, heute):
+    ldap.person("mueller", rolle="teacher")
+    freigabe(projekt, [heute], ["fi23a"], lehrkraefte=["tlehrer", "mueller"])
+    lauf(heute)
+    ldap.benutzer["tlehrer"]["status"] = "L"
+    lauf.spaeter(1)
+    assert lauf(heute).aufrufe == [] and verz()["lk_weg"] == ["tlehrer"]
+
+
+def test_viele_fehlende_lehrkraefte_beenden_keine_freigaben(lauf, personen, ldap, heute):
+    for k in range(7):
+        ldap.person(f"lk{k}", rolle="teacher")
+        freigabe(f"f-{k}", [heute], ["fi23a"], lehrkraefte=[f"lk{k}"])
+    lauf(heute)
+    for k in range(7):
+        del ldap.benutzer[f"lk{k}"]
+    lauf.spaeter(1)
+    assert lauf(heute).aufrufe == [] and verz()["zurueckgestellt"]["freigaben"]["anzahl"] == 7
+    webdaten(abgleich_anfordern="t1", abgleich_bestaetigt="t1")
+    assert len(lauf(heute).pfade("/key/block")) == 2 and verz()["zurueckgestellt"] == {} and len(verz()["lk_weg"]) == 7
 
 
 # ---------------------------------------------------------------- Übergang laufender p_ki_-Projekte

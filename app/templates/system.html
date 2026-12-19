@@ -9,13 +9,14 @@
 <div class="karte"><h2>Abgleich mit linuxmuster</h2>
 {% if verz.fehler %}<p class="meldung fehler"><b>linuxmuster antwortet nicht richtig</b> (seit {{ verz.fehler.seit }}): {{ verz.fehler.text }}<br>
 Der letzte Stand gilt weiter, niemand wird deswegen gesperrt. Das Gateway versucht es alle 5 Minuten erneut.</p>{% endif %}
-{% for art, z in verz.zurueck.items() %}<p class="meldung fehler">{{ z.anzahl }} von {{ z.von }} {{ 'Azubi-Konten' if art == 'azubis' else 'Lehrkräften' }} fehlen in linuxmuster auf einmal.
-Das kann ein Fehler sein, deshalb sind ihre Keys noch nicht gesperrt. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
+{% for art, z in verz.zurueck.items() %}<p class="meldung fehler">{{ z.anzahl }} von {{ z.von }} {{ {'azubis': 'Azubi-Konten', 'freigaben': 'Lehrkräften mit Freigaben'}.get(art, 'Lehrkräften') }} fehlen in linuxmuster auf einmal.
+Das kann ein Fehler sein, deshalb {{ 'laufen ihre Freigaben noch weiter' if art == 'freigaben' else 'sind ihre Keys noch nicht gesperrt' }}. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
 <div class="feld"><label>Klassen und Azubis</label><span>{{ verz.alles or 'noch nie' }} <span class="hinweis">({{ verz.klassen }} Klassen; {{ verz.azubis }} Azubis aus laufenden Freigaben; jede Nacht)</span></span></div>
 <div class="feld"><label>Gesperrte Konten</label><span>{{ verz.konten or 'noch nie' }} <span class="hinweis">(stündlich)</span></span></div>
+{% if verz.lk_weg %}<div class="feld"><label>Vorzeitig beendete Freigaben</label><span>{{ verz.lk_weg|join(', ') }} <span class="hinweis">(Konto der Lehrkraft gesperrt oder gelöscht; die Tage sind für andere frei)</span></span></div>{% endif %}
 <form method="post" action="{{ url_for('abgleich') }}" class="zeile"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="zurueck" value="system">
 <button class="knopf hell klein">Jetzt aktualisieren</button>
-{% if verz.zurueck %}<button class="knopf klein" name="bestaetigt" value="1" onclick="return confirm('Keys der fehlenden Konten jetzt sperren?')">Fehlende Konten bestätigen</button>{% endif %}</form></div>
+{% if verz.zurueck %}<button class="knopf klein" name="bestaetigt" value="1" onclick="return confirm('Keys und Freigaben der fehlenden Konten jetzt sperren?')">Fehlende Konten bestätigen</button>{% endif %}</form></div>
 {% if neu %}<div class="karte {{ 'warnung' if neu.sicherheit else '' }}"><h2>{% if neu.sicherheit %}Sicherheitsupdate{% else %}Neue Version{% endif %} {{ neu.version }} verfügbar</h2>
 <p>{% if neu.sicherheit %}Diese Version schließt Sicherheitslücken. Bitte bald installieren. {% endif %}Was sich ändert:
 <a href="{{ neu.url }}" target="_blank" rel="noopener noreferrer">Release-Notizen</a>. Installieren unten mit der Versionsnummer {{ neu.version }}.</p></div>{% endif %}

@@ -169,11 +169,23 @@ def freigaben(web, alt=None):
     erg = {i: dict(f) for i, f in (lade_altprojekte() if alt is None else alt).items()}
     for i, f in web.get("freigaben", {}).items():
         erg[i] = {**erg.get(i, {}), **f}
+    weg = set(web["lk_weg"] if "lk_weg" in web else lade_lk_weg())
+    for f in erg.values():                        # keine Lehrkraft mehr mit nutzbarem Konto: Freigabe endet
+        f["lk_weg"] = bool(f.get("lehrkraefte")) and set(f["lehrkraefte"]) <= weg
     return erg
 
 
+def lade_lk_weg():
+    """Lehrkräfte mit Freigaben, deren Konto in linuxmuster gesperrt oder gelöscht ist (stellt kisync fest)."""
+    try:
+        with open(VERZEICHNIS) as f:
+            return json.load(f).get("lk_weg", [])
+    except (OSError, ValueError):
+        return []
+
+
 def freigabe_tage(web, i, f):
-    if f.get("beendet"):
+    if f.get("beendet") or f.get("lk_weg"):
         return set()
     # übernommene Projekte: "tage" gilt, bis die Lehrkraft die Tage im Web zum ersten Mal ändert
     tage = f["tage"] if "tage" in f and not f.get("tage_im_web") else web.get("termine", {}).get(i, [])
