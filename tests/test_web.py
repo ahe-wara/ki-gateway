@@ -347,6 +347,7 @@ def test_csv_ohne_formeln(client, web, monkeypatch):
     anmelden(client, "admin1")
     zeilen = client.get("/abrechnung.csv").text.splitlines()
     assert zeilen[1].split(";")[2:4] == ["'=HYPERLINK(\"http://boese\")", "'@fi23a,-1"]
+    assert zeilen[1].endswith(";0,5000;")                     # leere Kennung bleibt leer
 
 
 # ---------------------------------------------------------------- System (Container) und Update

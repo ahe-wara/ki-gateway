@@ -17,7 +17,7 @@ Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei 
 - Einstellungen: Projekt-Präfix, Laufzeiten und Pfad der Terminliste entfallen. Das Server-Skript für das Home-Laufwerk
   überträgt keine Terminliste mehr; ein schon installiertes Skript funktioniert weiter.
 - Behoben: Brach ein Lauf ab (z. B. LiteLLM startet gerade), konnten schon angelegte Keys vergessen werden und der nächste
-  Lauf ausfallen.
+  Lauf ausfallen. Leere Felder in der Abrechnungs-CSV enthalten kein einzelnes Anführungszeichen mehr.
 
 ## 1.0.0-rc3
 
