@@ -23,6 +23,12 @@
  .kal button:hover{border-color:var(--tuerkis)} .kal button.frei{background:var(--tuerkis-d);color:#fff;border-color:var(--tuerkis-d);font-weight:700}
  .kal button.heute{outline:2px solid var(--orange);outline-offset:1px} .kal button:disabled{opacity:.35;cursor:default}
  .kal .fremd button{visibility:hidden} .kal .we button:not(.frei){background:var(--flaeche)}
+ .kal label{cursor:pointer} .kal label input{position:absolute;opacity:0} .kal label span{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:2.3rem;height:2.1rem;border:1px solid var(--linie);background:#fff;border-radius:6px;font-size:.9rem}
+ .kal .we label span{background:#F4F5F8}
+ .kal label:hover span{border-color:var(--tuerkis)} .kal label input:checked+span{background:var(--tuerkis-d);color:#fff;border-color:var(--tuerkis-d);font-weight:700}
+ .kal label span.heute{outline:2px solid var(--orange);outline-offset:1px} .kal label input:disabled+span{opacity:.35;cursor:default} .kal label input:focus-visible+span{outline:3px solid var(--magenta)}
+ .wahl{display:flex;flex-wrap:wrap;gap:.5rem} .wahl label{cursor:pointer;border:1px solid var(--linie);border-radius:99px;padding:.35rem .9rem;background:#fff} .wahl label[hidden]{display:none}
+ .wahl label:has(input:checked){background:#E1F5F8;border-color:var(--tuerkis-d);color:var(--tuerkis-d);font-weight:700} .wahl label.weg{border-color:var(--magenta)}
  form.zeile{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}
  input[type=date],input[type=text],input[type=password],input[type=number],input[type=email],input[type=month],select,textarea{padding:.45rem .6rem;border:1px solid #CFCFD6;border-radius:6px;font:inherit;box-sizing:border-box}
  input:focus{outline:2px solid var(--tuerkis);border-color:var(--tuerkis)} input[type=checkbox],input[type=radio]{accent-color:var(--tuerkis-d)}
@@ -48,7 +54,7 @@
 <header><a class="marke" href="{{ url_for('start') if session.user and S.einrichtung_fertig else '#' }}">{% if S.schule.logo %}<img src="{{ S.schule.logo }}" alt="{{ S.schule.name }}">{% elif S.schule.name %}<b>{{ S.schule.name }}</b>{% endif %}<span>KI-Gateway</span></a>
 {% if session.user %}<span class="wer">
 {% if S.einrichtung_fertig %}{% if session.nur_zugang %}<a href="{{ url_for('mein_zugang') }}">Mein KI-Zugang</a> · {% endif %}
-{% if session.lehrkraft %}<a href="{{ url_for('start') }}">Meine Projekte</a> · <a href="{{ url_for('mein_zugang') }}">Mein KI-Zugang</a> · {% endif %}
+{% if session.lehrkraft %}<a href="{{ url_for('start') }}">Meine Freigaben</a> · <a href="{{ url_for('mein_zugang') }}">Mein KI-Zugang</a> · {% endif %}
 {% if session.abrechnung or session.admin %}<a href="{{ url_for('abrechnung') }}">Abrechnung</a> · {% endif %}
 {% if session.admin %}<a href="{{ url_for('einstellungen') }}">Einstellungen</a> · <a href="{{ url_for('system') }}">System</a> · {% endif %}{% endif %}
 {{ session.name }} · <a href="{{ url_for('logout') }}">Abmelden</a></span>{% endif %}</header>

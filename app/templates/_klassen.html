@@ -1,0 +1,11 @@
+{# Klassenauswahl: zuerst die eigenen Klassen, die übrigen über die Suche. Erwartet „auswahl“. #}
+{% set meine = auswahl|selectattr('meine')|list %}{% set andere = auswahl|rejectattr('meine')|list %}
+<div class="wahl">{% for k in meine %}<label class="{{ 'weg' if k.weg }}"><input type="checkbox" name="klasse" value="{{ k.name }}" {{ 'checked' if k.an }}><span>{{ k.name }}{{ ' (gibt es nicht mehr)' if k.weg }}</span></label>{% endfor %}
+{% if not meine %}<span class="hinweis">Sie sind in linuxmuster in keiner Klasse eingeschrieben.</span>{% endif %}</div>
+{% if andere %}<p style="margin:.7rem 0 .3rem"><input type="text" placeholder="Weitere Klasse suchen …" aria-label="Weitere Klasse suchen" autocomplete="off" oninput="klassen_suchen(this)" onkeydown="if(event.key==='Enter')event.preventDefault()"></p>
+<div class="wahl" id="andere">{% for k in andere %}<label data-name="{{ k.name|lower }}" {{ 'hidden' if not k.an }}><input type="checkbox" name="klasse" value="{{ k.name }}" {{ 'checked' if k.an }}><span>{{ k.name }}</span></label>{% endfor %}</div>
+<script>
+function klassen_suchen(feld){var t=feld.value.trim().toLowerCase();
+ document.querySelectorAll('#andere label').forEach(function(l){
+  l.hidden=!(l.querySelector('input').checked||(t&&l.dataset.name.indexOf(t)>=0))})}
+</script>{% elif not meine %}<p class="hinweis">Die Klassenliste ist noch leer. Sie kommt aus linuxmuster, sobald der erste Abgleich gelaufen ist.</p>{% endif %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block inhalt %}
+<p><a href="{{ url_for('start') }}">← Meine Freigaben</a></p>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<div class="karte"><h1>Neue Freigabe</h1>
+<div class="feld"><label for="titel">Titel</label><input type="text" id="titel" name="titel" maxlength="60" required value="{{ f.get('titel', '') }}" placeholder="z. B. Webprojekt Lernfeld 10"></div>
+<div class="feld"><label for="budget">Tagesbudget pro Azubi</label><span><input type="text" id="budget" name="budget" size="6" value="{{ f.get('budget') or A.tagesbudget|euro }}"> € (höchstens {{ A.max_tagesbudget|euro }} €)</span></div>
+</div>
+<div class="karte"><h2>Klassen</h2>
+{% with auswahl = klassen %}{% include "_klassen.html" %}{% endwith %}
+<p class="hinweis">Mehrere Klassen sind möglich. Einzelne Azubis lassen sich nach dem Anlegen dazunehmen oder abwählen;
+für eine gemischte Gruppe (AG) keine Klasse wählen.</p></div>
+<div class="karte"><h2>Tage</h2>
+<p class="hinweis">Tage anklicken, an denen die Keys funktionieren sollen.</p>
+<div class="monate">{% for mo in monate %}<table class="kal"><caption><b>{{ mo.titel }}</b></caption>
+<tr>{% for w in wochentage %}<th>{{ w }}</th>{% endfor %}</tr>
+{% for woche in mo.wochen %}<tr>{% for t in woche %}
+<td class="{% if t.month != mo.monat %}fremd{% endif %}{% if t.weekday() >= 5 %} we{% endif %}">{% if t.month == mo.monat %}
+<label title="{{ t.strftime('%d.%m.%Y') }}"><input type="checkbox" name="tag" value="{{ t.isoformat() }}" {% if t < heute %}disabled{% endif %} {% if t.isoformat() in gewaehlt %}checked{% endif %}><span class="{% if t == heute %}heute{% endif %}">{{ t.day }}</span></label>{% endif %}</td>
+{% endfor %}</tr>{% endfor %}</table>{% endfor %}</div>
+<h3>oder Zeitraum</h3>
+<p class="zeile" style="display:flex;gap:.8rem;align-items:center;flex-wrap:wrap">von <input type="date" name="von" value="{{ f.get('von', '') }}"> bis <input type="date" name="bis" value="{{ f.get('bis', '') }}">
+{% for w in wochentage %}<label><input type="checkbox" name="wt" value="{{ loop.index0 }}" {% if loop.index0|string in wt %}checked{% endif %}>{{ w }}</label>{% endfor %}</p>
+<p class="hinweis">Beispiel „jeden Dienstag bis Ostern“: von heute bis zum Ferienbeginn, nur „Di“ anhaken.</p>
+<p><button class="knopf">Freigabe anlegen</button></p></div></form>
+{% endblock %}

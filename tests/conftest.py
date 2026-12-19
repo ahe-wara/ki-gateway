@@ -47,7 +47,11 @@ class FakeLDAP:
     def __init__(self):
         self.benutzer = {}    # sam -> {rolle, vorname, nachname, klasse, status, gruppen: set}
         self.gruppen = {}     # cn -> {projekt: bool, admins: [], angelegt: date|None, mitglieder: set, untergruppen: set}
+        self.klassen = {}     # cn -> eingeschriebene Lehrkräfte
         self.entries = []
+        self.filter = []      # alle Suchen, zum Zählen
+        self.kaputt = None    # "weg": nicht erreichbar, "leer": leere Antworten, "fehler": Suchfehler
+        self.result = {"result": 0}
 
     # Daten anlegen
     def person(self, sam, rolle="student", klasse="", status="U", vorname="Vor", nachname=None):
@@ -86,25 +90,38 @@ class FakeLDAP:
 
     def _projekt(self, cn):
         g = self.gruppen[cn]
-        datum = g["angelegt"].strftime("%Y%m%d120000.0Z") if g["angelegt"] else None
-        return Eintrag(self.dn(cn), cn=cn, sophomorixCreationDate=datum, sophomorixAdmins=g["admins"])
+        klassen = sorted(m for m in g["mitglieder"] | g["untergruppen"] if m in self.gruppen)
+        return Eintrag(self.dn(cn), cn=cn, sophomorixAdmins=g["admins"], sophomorixMemberGroups=klassen)
 
     def _user(self, sam):
         b = self.benutzer[sam]
         return Eintrag(self.udn(sam), cn=sam, sAMAccountName=sam, sophomorixRole=b["rolle"], givenName=b["vorname"],
-                       sn=b["nachname"], sophomorixAdminClass=b["klasse"], sophomorixStatus=b["status"])
+                       sn=b["nachname"], sophomorixAdminClass=b["klasse"], sophomorixStatus=b["status"],
+                       userAccountControl=b.get("uac", 512))
+
+    def _klassen(self):
+        return sorted(set(self.klassen) | {b["klasse"] for b in self.benutzer.values() if b["klasse"]})
 
     def search(self, base, filt, attributes=None):
         cn_aus_dn = lambda dn: re.match(r"CN=([^,]+)", dn).group(1)  # noqa: E731
-        if filt == "(&(objectClass=group)(sophomorixType=project))":
+        self.filter.append(filt)
+        self.result = {"result": 1 if self.kaputt == "fehler" else 0}
+        if self.kaputt:
+            self.entries = []
+            return False
+        studenten = {s for s, b in self.benutzer.items() if b["rolle"] == "student"}
+        if filt == "(&(objectClass=group)(sophomorixType=adminclass))":
+            self.entries = [Eintrag(self.dn(k), cn=k, sophomorixAdmins=self.klassen.get(k, [])) for k in self._klassen()]
+        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sophomorixRole=student\)\(sophomorixAdminClass=([^)]+)\)\)", filt):
+            self.entries = [self._user(s) for s in sorted(studenten) if self.benutzer[s]["klasse"] == m.group(1)]
+        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sophomorixRole=student\)\(\|((\(sAMAccountName=[^)*]+\))+)\)\)", filt):
+            self.entries = [self._user(s) for s in sorted(studenten & set(re.findall(r"=([^)]+)\)", m.group(1))))]
+        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sophomorixRole=student\)\(\|\(sn=([^*)]+)\*\).*\)\)", filt):
+            b, t = self.benutzer, m.group(1).lower()
+            self.entries = [self._user(s) for s in sorted(studenten)
+                            if any(x.lower().startswith(t) for x in (s, b[s]["vorname"], b[s]["nachname"]))]
+        elif filt == "(&(objectClass=group)(sophomorixType=project))":
             self.entries = [self._projekt(cn) for cn, g in sorted(self.gruppen.items()) if g["projekt"]]
-        elif m := re.fullmatch(r"\(&\(objectClass=group\)\(sophomorixType=project\)\(sophomorixAdmins=([^)]+)\)\)", filt):
-            self.entries = [self._projekt(cn) for cn, g in sorted(self.gruppen.items())
-                            if g["projekt"] and m.group(1) in g["admins"]]
-        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sophomorixRole=student\)"
-                               r"\(memberOf:1\.2\.840\.113556\.1\.4\.1941:=([^)]+)\)\)", filt):
-            drin = self.alle_mitglieder(cn_aus_dn(m.group(1)))
-            self.entries = [self._user(s) for s in sorted(drin) if self.benutzer[s]["rolle"] == "student"]
         elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sAMAccountName=([^)]+)\)\)", filt):
             self.entries = [self._user(m.group(1))] if m.group(1) in self.benutzer else []
         elif filt.startswith("(&(objectClass=user)(sophomorixRole=teacher)"):
@@ -185,6 +202,7 @@ def umgebung(tmp_path, monkeypatch):
     w, st = werte["WEBDIR"], werte["STATEDIR"]
     for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "SETUPCODE": w / "setup-code.sha256",
                        "STATE": st / "state.json", "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
+                       "VERZEICHNIS": st / "verzeichnis.json", "ALTPROJEKTE": st / "altprojekte.json",
                        "SALTFILE": st / "salt", "ARCHIV": basis / "archiv/abrechnung.json",
                        "STATUS": basis / "results/status.json", "LETZTER_LAUF": st / "letzter-lauf.json"}.items():
         monkeypatch.setattr(kigw, name, str(pfad))

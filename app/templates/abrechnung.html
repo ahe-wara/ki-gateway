@@ -11,12 +11,12 @@
 <div class="deckel" style="margin:1.3rem 0 .4rem">
 <div>Kosten im Monat<br><b style="font-size:1.8rem;color:var(--magenta-d)">{{ summe|euro_genau }} €</b></div>
 <div>Anfragen<br><b style="font-size:1.8rem;color:#000">{{ anfragen }}</b></div>
-<div>Projekte mit Nutzung<br><b style="font-size:1.8rem;color:#000">{{ projekte|length }}</b></div>
+<div>Freigaben mit Nutzung<br><b style="font-size:1.8rem;color:#000">{{ projekte|length }}</b></div>
 </div></div>
-<div class="karte"><h2>Nach Projekt</h2>
-{% if projekte %}<table class="liste"><tr><th>Projekt</th><th>Lehrkraft</th><th>Klassen</th>
+<div class="karte"><h2>Nach Freigabe</h2>
+{% if projekte %}<table class="liste"><tr><th>Freigabe</th><th>Lehrkraft</th><th>Klassen</th>
 <th style="text-align:right">Personen</th><th style="text-align:right">Tage</th><th style="text-align:right">Anfragen</th><th style="text-align:right">Kosten</th></tr>
-{% for p in projekte %}<tr><td><b>{{ p.projekt }}</b></td><td>{{ p.lehrkraefte or '–' }}</td><td>{{ p.klassen or '–' }}</td>
+{% for p in projekte %}<tr><td><b>{{ p.projekt }}</b>{% if p.kennung and p.kennung != p.projekt %}<br><span class="hinweis">{{ p.kennung }}</span>{% endif %}</td><td>{{ p.lehrkraefte or '–' }}</td><td>{{ p.klassen or '–' }}</td>
 <td style="text-align:right">{{ p.azubis }}</td><td style="text-align:right">{{ p.tage }}</td><td style="text-align:right">{{ p.anfragen }}</td>
 <td style="text-align:right;white-space:nowrap"><b>{{ p.kosten|euro_genau }} €</b></td></tr>{% endfor %}
 <tr><td colspan="5"><b>Summe</b></td><td style="text-align:right"><b>{{ anfragen }}</b></td><td style="text-align:right;white-space:nowrap"><b>{{ summe|euro_genau }} €</b></td></tr>

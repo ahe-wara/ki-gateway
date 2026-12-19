@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""kisync - linuxmuster-Projekte mit LiteLLM-Keys abgleichen. Läuft als Benutzer kisync.
+"""kisync - Freigaben der Lehrkräfte in LiteLLM-Keys umsetzen. Läuft als Benutzer kisync.
 
 Läuft als eigener Container (--schleife): jede Minute und sofort nach Änderungen an web.json/settings.json.
-Alle Einstellungen kommen aus /var/lib/ki-gateway/settings.json (Web-Oberfläche „Einstellungen“).
+Alle Einstellungen kommen aus /var/lib/ki-gateway/web/settings.json (Web-Oberfläche „Einstellungen“).
 
-Je Projekt (Präfix p_ki_ aus den Einstellungen, Terminliste oder Kalender der Seite „KI-Zugang“):
-  - Mitglieder (Azubis direkt oder über Klassen) per LDAPS lesen,
-  - neue Mitglieder: Key mit Tagesbudget (Alias = Pseudonym), ausgetretene: Key sperren,
+Je laufender Freigabe (Klassen, einzelne Azubis, Tage, Budget; angelegt im Web):
+  - neue Azubis: Key mit Tagesbudget (Alias = Pseudonym), ausgetretene oder gesperrte: Key sperren,
   - Gruppe nur an Freigabetagen freigeben, Schul-Deckel prüfen,
-  - Zugangsdateien zum Abholen durch den Schulserver bereitlegen.
+  - auf Wunsch Zugangsdateien zum Abholen durch den Schulserver bereitlegen.
 Dazu je aktiver Lehrkraft ein Key mit Monatsbudget und Monatsdeckel.
+Wer in welcher Klasse ist, steht in verzeichnis.json; linuxmuster wird nur nachts, stündlich (gesperrte Konten),
+auf Knopfdruck und für neu gewählte Klassen gefragt (siehe verzeichnis.py).
 
-Aufruf von Hand (als root):  ki-gateway kisync [--heute JJJJ-MM-TT] [--probelauf]
+Aufruf von Hand (als root):  ki-gateway kisync [--heute JJJJ-MM-TT] [--probelauf] [--abgleich]
 """
 import argparse
+import copy
 import csv
 import datetime as dt
 import fcntl
@@ -26,10 +28,10 @@ import secrets
 import sys
 
 import requests
-from ldap3.utils.conv import escape_filter_chars
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kigw  # noqa: E402
+import verzeichnis  # noqa: E402
 
 DIENST = "kisync"
 ROLLE_PROJEKT_TEAM = "Lehrkräfte"
@@ -156,20 +158,20 @@ def ohne_klartext(api_url):
     return f"(im Gateway abholen: {api_url[:-3]} → „Mein KI-Zugang“)"
 
 
-def zugangstext(projekt, S, api_url, key, termine, heute):
+def zugangstext(titel, S, api_url, key, termine, heute, tagesbudget):
     A = S["azubis"]
     kommend = sorted(t for t in termine if t >= heute)[:10]
     wann = ", ".join(t.strftime("%d.%m.%Y") for t in kommend) or "keine weiteren Termine"
     modelle = modelle_fuer(S, "azubis")
     return (
-        f"Dein KI-Zugang für das Projekt {projekt}\n"
+        f"Dein KI-Zugang: {titel}\n"
         f"=====================================\n\n"
         f"API-Adresse (OpenAI-kompatibel): {api_url}\n"
         f"Modell:                          {modelle[0] if modelle else '-'}\n"
         f"Weitere Modelle:                 {', '.join(modelle[1:]) or '-'}\n"
         f"Key:                             {key}\n\n"
-        f"Der Key funktioniert nur an Projekttagen: {wann}\n"
-        f"Tagesbudget: {eur(A['tagesbudget'])} Euro, höchstens {A['rpm']} Anfragen pro Minute.\n\n"
+        f"Der Key funktioniert nur an den freigegebenen Tagen: {wann}\n"
+        f"Tagesbudget: {eur(tagesbudget)} Euro, höchstens {A['rpm']} Anfragen pro Minute.\n\n"
         f"Den Key nicht weitergeben und nicht in Code-Repositories hochladen.\n"
     )
 
@@ -179,12 +181,11 @@ def modelle_fuer(S, gruppe):
     return kigw.modellnamen(S, gruppe)
 
 
-def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
+def lehrkraefte_abgleichen(S, V, web, api, salt, api_url, probelauf, jetzt):
     """Jede aktive Lehrkraft bekommt einen eigenen Key (alle Tage, Monatsbudget). Alle Lehrkräfte-Keys
     liegen in der LiteLLM-Gruppe „Lehrkräfte“; erreicht sie den Monatsdeckel, wird sie bis zum Monatsersten
     gesperrt. Die Schul-Deckel für Azubis zählen sie nicht mit."""
     lk = S["lehrkraefte"]
-    basedn = S["ldap"]["basedn"]
     st = json.load(open(kigw.LEHRKRAEFTE)) if os.path.exists(kigw.LEHRKRAEFTE) else {}
     st.setdefault("team_id", None)
     st.setdefault("gesperrt", None)
@@ -193,55 +194,53 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
     budget = float(lk["monatsbudget"])
     rpm = int(lk["rpm"])
 
-    aktiv = set()
-    if lk.get("aktiv"):
-        filt = "(&(objectClass=user)(sophomorixRole=teacher)"
-        gruppe = (lk.get("nur_gruppe") or "").strip()
-        if gruppe:
-            conn.search(basedn, f"(&(objectClass=group)(cn={escape_filter_chars(gruppe)}))", attributes=["cn"])
-            filt += (f"(memberOf:1.2.840.113556.1.4.1941:={escape_filter_chars(conn.entries[0].entry_dn)})"
-                     if conn.entries else "(cn=gibt-es-nicht)")
-        conn.search(basedn, filt + ")", attributes=["sAMAccountName", "sophomorixStatus"])
-        # sophomorixStatus: D/L/F/R/K = deaktiviert, gesperrt, eingefroren, zum Löschen vorgemerkt
-        aktiv = {str(e.sAMAccountName) for e in conn.entries
-                 if str(e.sophomorixStatus) not in ("D", "L", "F", "R", "K")}
+    if not lk.get("aktiv"):
+        aktiv = set()
+    elif V["lehrkraefte"] is None:                # noch nie abgeglichen: Stand behalten
+        aktiv = {sam for sam, a in st["keys"].items() if not a["gesperrt"]}
+    else:
+        aktiv = set(V["lehrkraefte"])
     log(f"Lehrkräfte: {len(aktiv)} mit KI-Zugang")
 
-    if not st["team_id"] and aktiv:
-        res = api.post("/team/new", {"team_alias": ROLLE_PROJEKT_TEAM, "models": modelle})
-        st["team_id"] = res.get("team_id")
-        st["modelle"] = modelle
-        log(f"  Gruppe Lehrkräfte angelegt: {st['team_id']}")
-    if st["team_id"] and st.get("modelle") != modelle:
-        api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
-        st["modelle"] = modelle
+    try:
+        if not st["team_id"] and aktiv:
+            res = api.post("/team/new", {"team_alias": ROLLE_PROJEKT_TEAM, "models": modelle})
+            st["team_id"] = res.get("team_id")
+            st["modelle"] = modelle
+            log(f"  Gruppe Lehrkräfte angelegt: {st['team_id']}")
+        if st["team_id"] and st.get("modelle") != modelle:
+            api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
+            st["modelle"] = modelle
 
-    soll = {"max_budget": budget, "models": modelle, "rpm_limit": rpm}
-    home = S["verteilung"]["home"]
-    neue = (json.load(open(kigw.WEBDATA)) if os.path.exists(kigw.WEBDATA) else {}).get("neue_keys", {})
-    for sam, a in st["keys"].items():
-        kigw.key_eintrag(a, home)
-        web_key_uebernehmen(api, a, neue.get("lehrkraefte", {}).get(sam), "Lehrkraft")
-    for sam in sorted(aktiv):
-        a = st["keys"].get(sam)
-        if a is None:
-            alias = pseudonym(salt, "lehrkraefte", sam)
-            res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"], "budget_duration": "1mo",
-                                             "metadata": {"rolle": "lehrkraft"}, **soll})
-            if res.get("key"):
-                st["keys"][sam] = neuer_eintrag(alias, res["key"], soll, home)
-            log(f"  neuer Lehrkräfte-Key {alias}")
-            continue
-        if a["gesperrt"]:
-            api.post("/key/unblock", {"key": a["token"]})
-            a["gesperrt"] = False
-            log(f"  {a['alias']} wieder aktiv - Key freigegeben")
-        key_abgleichen(api, a, soll, "Lehrkraft")
-    for sam, a in st["keys"].items():
-        if sam not in aktiv and not a["gesperrt"]:
-            api.post("/key/block", {"key": a["token"]})
-            a["gesperrt"] = True
-            log(f"  {a['alias']} keine aktive Lehrkraft mehr - Key gesperrt")
+        soll = {"max_budget": budget, "models": modelle, "rpm_limit": rpm}
+        home = S["verteilung"]["home"]
+        neue = web.get("neue_keys", {})
+        for sam, a in st["keys"].items():
+            kigw.key_eintrag(a, home)
+            web_key_uebernehmen(api, a, neue.get("lehrkraefte", {}).get(sam), "Lehrkraft")
+        for sam in sorted(aktiv):
+            a = st["keys"].get(sam)
+            if a is None:
+                alias = pseudonym(salt, "lehrkraefte", sam)
+                res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"], "budget_duration": "1mo",
+                                                 "metadata": {"rolle": "lehrkraft"}, **soll})
+                if res.get("key"):
+                    st["keys"][sam] = neuer_eintrag(alias, res["key"], soll, home)
+                log(f"  neuer Lehrkräfte-Key {alias}")
+                continue
+            if a["gesperrt"]:
+                api.post("/key/unblock", {"key": a["token"]})
+                a["gesperrt"] = False
+                log(f"  {a['alias']} wieder aktiv - Key freigegeben")
+            key_abgleichen(api, a, soll, "Lehrkraft")
+        for sam, a in st["keys"].items():
+            if sam not in aktiv and not a["gesperrt"]:
+                api.post("/key/block", {"key": a["token"]})
+                a["gesperrt"] = True
+                log(f"  {a['alias']} keine aktive Lehrkraft mehr - Key gesperrt")
+    finally:                                      # auch bei einem Abbruch: schon angelegte Keys nicht vergessen
+        if not probelauf:
+            kigw.json_schreiben(kigw.LEHRKRAEFTE, st, 0o640)
 
     monat_beginn = jetzt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     deckel = {"monat_max": float(lk.get("deckel_monat") or 0), "monat": 0.0, "gesperrt": ""}
@@ -284,21 +283,76 @@ def lehrkraefte_abgleichen(S, conn, api, salt, api_url, probelauf, jetzt):
     kigw.json_schreiben(kigw.LEHRKRAEFTE, st, 0o640)
 
 
+def altprojekte(state, web, A, heute):
+    """Einmal beim Update auf 1.0.0-rc4: laufende p_ki_-Projekte (Tage ab heute) als Freigaben übernehmen.
+    Tage wie bisher: Terminliste (CSV) und Kalender, sonst Laufzeit ab Anlage. Neue Projekte kommen nicht mehr dazu."""
+    if os.path.exists(kigw.ALTPROJEKTE):
+        return kigw.lade_altprojekte()
+    liste, web_termine = termine_aus_csv(os.path.join(kigw.TERMINEDIR, "KI-Termine.csv")), web.get("termine", {})
+    alt = {}
+    for p, st in state.items():
+        if p in web.get("freigaben", {}):
+            continue
+        info = st.get("info", {})
+        tage = set(liste.get(p, set())) | {dt.date.fromisoformat(t) for t in web_termine.get(p, [])}
+        if p not in liste and p not in web_termine and info.get("angelegt") and p.startswith(A["praefix"].strip() or "-"):
+            von = dt.date.fromisoformat(info["angelegt"])
+            n = laufzeit_tage(p, int(A["standard_tage"]), int(A["max_tage"]))
+            tage = set(tage_zwischen(von, von + dt.timedelta(days=n - 1)))
+        dabei = sorted(sam for sam, a in st.get("azubis", {}).items() if not a["gesperrt"])
+        if dabei and any(t >= heute for t in tage):
+            alt[p] = {"titel": p, "lehrkraefte": [], "lehrkraft": ", ".join(info.get("lehrkraefte", [])), "klassen": [],
+                      "dazu": dabei, "ohne": [], "tage": sorted(t.isoformat() for t in tage)}
+            log(f"Projekt {p} läuft als Freigabe weiter bis {max(tage):%d.%m.%Y}")
+    return alt
+
+
+def mit_linuxmuster_abgleichen(S, web, alt, heute, sofort=False):
+    """Verzeichnis bei Bedarf aus linuxmuster auffrischen. Klappt das nicht, gilt der letzte Stand weiter."""
+    V = verzeichnis.laden()
+    offen = any(not f.get("geprueft") and not f.get("beendet") for f in alt.values())
+    was = {"alles"} if sofort else verzeichnis.faellig(V, web, S, kigw.laufende(web, heute, alt), offen)
+    if not was:
+        return V, alt
+    log(f"Abgleich mit linuxmuster ({', '.join(sorted(was))})")
+    neu, neu_alt = copy.deepcopy(V), copy.deepcopy(alt)
+    try:
+        verzeichnis.aufraeumen(neu, kigw.laufende(web, heute, alt))
+        conn = kigw.ldap_dienst(S, DIENST)
+        try:
+            verzeichnis.abgleichen(conn, S, neu, web, lambda: kigw.laufende(web, heute, neu_alt), was, neu_alt, log)
+        finally:
+            conn.unbind()
+        neu["fehler"] = None
+        return neu, neu_alt
+    except Exception as e:  # noqa: BLE001
+        zeit = verzeichnis.jetzt()
+        log(f"Abgleich mit linuxmuster fehlgeschlagen, letzter Stand gilt weiter: {e}")
+        V["fehler"] = {"seit": (V["fehler"] or {}).get("seit") or f"{zeit:%d.%m.%Y %H:%M}", "text": str(e)[:300]}
+        V["naechster_versuch"] = (zeit + dt.timedelta(seconds=verzeichnis.PAUSE)).isoformat(timespec="seconds")
+        V["anforderung"] = web.get("abgleich_anfordern", "")      # Knopf: ein Versuch je Klick
+        return V, alt
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--heute", help="Datum für Tests, JJJJ-MM-TT")
     ap.add_argument("--probelauf", action="store_true", help="nichts ändern, nur anzeigen")
+    ap.add_argument("--abgleich", action="store_true", help="jetzt vollständig mit linuxmuster abgleichen")
     args = ap.parse_args(argv)
     heute = datum(args.heute) if args.heute else dt.date.today()
 
-    # nie zwei Läufe gleichzeitig (Timer, Path-Unit, Handaufruf)
-    lock = open(os.path.join(os.environ.get("RUNTIME_DIRECTORY", "/run/kisync"), "lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        log("kisync läuft bereits - dieser Aufruf wird übersprungen")
-        return
+    # nie zwei Läufe gleichzeitig (Schleife, Handaufruf); „with“ gibt die Sperre auch nach einem Fehler sofort frei
+    with open(os.path.join(os.environ.get("RUNTIME_DIRECTORY", "/run/kisync"), "lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("kisync läuft bereits - dieser Aufruf wird übersprungen")
+            return
+        umsetzen(args, heute)
 
+
+def umsetzen(args, heute):
     S = kigw.lade_settings()
     if not S["einrichtung_fertig"]:
         log("Einrichtung im Web noch nicht abgeschlossen - nichts zu tun")
@@ -308,7 +362,6 @@ def main(argv=None):
     host = S["https"]["hostname"] or S["verteilung"]["adresse"]
     api_url = f"https://{host}/v1"
     A = S["azubis"]
-    praefix, max_tage, standard_tage = A["praefix"].strip(), int(A["max_tage"]), int(A["standard_tage"])
     modelle = modelle_fuer(S, "azubis")
 
     if not os.path.exists(kigw.SALTFILE):
@@ -317,28 +370,14 @@ def main(argv=None):
     salt = open(kigw.SALTFILE).read().strip()
     state = json.load(open(kigw.STATE)) if os.path.exists(kigw.STATE) else {}
 
-    conn = kigw.ldap_dienst(S, DIENST)
-    basedn = S["ldap"]["basedn"]
-    conn.search(basedn, "(&(objectClass=group)(sophomorixType=project))",
-                attributes=["cn", "sophomorixCreationDate", "sophomorixAdmins"])
-    ldap_projekte = {}
-    for e in conn.entries:
-        wert = e.sophomorixCreationDate.value      # ldap3 liefert datetime oder Text "20261217195302.0Z"
-        if isinstance(wert, dt.datetime):
-            angelegt = wert.astimezone().date()
-        else:
-            t = str(wert or "")[:8]
-            angelegt = dt.date(int(t[:4]), int(t[4:6]), int(t[6:8])) if t.isdigit() else None
-        ldap_projekte[str(e.cn)] = {"dn": e.entry_dn, "angelegt": angelegt,
-                                    "admins": [str(a) for a in e.sophomorixAdmins.values]}
-    namen = {}
-
-    def klarname(sam):
-        if sam not in namen:
-            conn.search(basedn, f"(&(objectClass=user)(sAMAccountName={escape_filter_chars(sam)}))",
-                        attributes=["givenName", "sn"])
-            namen[sam] = f"{conn.entries[0].givenName} {conn.entries[0].sn}" if conn.entries else sam
-        return namen[sam]
+    web = json.load(open(kigw.WEBDATA)) if os.path.exists(kigw.WEBDATA) else {}
+    alt = altprojekte(state, web, A, heute)
+    V, alt = mit_linuxmuster_abgleichen(S, web, alt, heute, args.abgleich)
+    laufend = kigw.laufende(web, heute, alt)
+    verzeichnis.aufraeumen(V, laufend)
+    if not args.probelauf:                        # vor den Keys: auch nach einem Fehler dort gilt der neue Stand
+        kigw.json_schreiben(kigw.ALTPROJEKTE, {"projekte": alt}, 0o640)
+        kigw.json_schreiben(kigw.VERZEICHNIS, V, 0o640)
 
     # Schul-Deckel: Kosten aller Azubi-Keys heute und in dieser Woche (ab Montag 0 Uhr)
     D = S["deckel"]
@@ -363,124 +402,116 @@ def main(argv=None):
         f"Woche {deckel['woche']:.2f}/{deckel['woche_max']:.2f} €"
         + (f" - {deckel['gesperrt']}" if deckel["gesperrt"] else ""))
 
-    csv_termine = termine_aus_csv(os.path.join(kigw.TERMINEDIR, "KI-Termine.csv"))
-    web = json.load(open(kigw.WEBDATA)) if os.path.exists(kigw.WEBDATA) else {}
-    web_termine = {n: {dt.date.fromisoformat(t) for t in ts} for n, ts in web.get("termine", {}).items()}
     erhoehungen = web.get("erhoehungen", {})
-    projekte = set(csv_termine) | set(web_termine) | set(state)
-    projekte |= {n for n in ldap_projekte if praefix and n.startswith(praefix)}
-    projekte = {n for n in projekte if kigw.NAME_RE.match(n)}     # Name wird Ordnername
-    tagesbudget, rpm = float(A["tagesbudget"]), int(A["rpm"])
-
+    rpm = int(A["rpm"])
     home = S["verteilung"]["home"]
     neue = web.get("neue_keys", {})
-    for projekt in sorted(projekte):
-        st = state.setdefault(projekt, {"team_id": None, "team_gesperrt": None, "azubis": {}})
-        for sam, a in st["azubis"].items():
-            kigw.key_eintrag(a, home)
-            web_key_uebernehmen(api, a, neue.get(projekt, {}).get(sam), projekt)
-        lp = ldap_projekte.get(projekt)
 
-        # Freigabe: Terminliste (CSV) und Kalender der Seite „KI-Zugang“.
-        # Hat ein p_ki_-Projekt nirgends Tage: Laufzeit ab Anlage (Name, sonst standard_tage).
-        termine = csv_termine.get(projekt, set()) | web_termine.get(projekt, set())
-        explizit = projekt in csv_termine or projekt in web_termine
-        grund = "Termin"
-        if lp and lp["angelegt"] and not explizit and praefix and projekt.startswith(praefix):
-            n = laufzeit_tage(projekt, standard_tage, max_tage)
-            ende = lp["angelegt"] + dt.timedelta(days=n - 1)
-            termine = set(tage_zwischen(lp["angelegt"], ende))
-            grund = f"automatisch {n} Tag(e), bis {ende:%d.%m.%Y}"
-        aktiv = heute in termine
-        if lp is None:
-            aktiv, grund = False, "Projekt in linuxmuster gelöscht oder nicht vorhanden"
-        elif not aktiv:
-            grund = "heute kein Termin"
-        elif deckel["gesperrt"]:
-            aktiv, grund = False, deckel["gesperrt"]
-        log(f"Projekt {projekt}: {'AKTIV' if aktiv else 'inaktiv'} am {heute} ({grund})")
-        st["heute"] = {"datum": heute.isoformat(), "aktiv": aktiv, "grund": grund}     # für „Mein KI-Zugang“
-        st["tage"] = [t.isoformat() for t in sorted(t for t in termine if t >= heute)[:10]]
+    def gruppe(st, gesperrt):
+        if st["team_id"] and st["team_gesperrt"] != gesperrt:
+            api.post("/team/block" if gesperrt else "/team/unblock", {"team_id": st["team_id"]})
+            st["team_gesperrt"] = gesperrt
+            log(f"  Gruppe {'GESPERRT' if gesperrt else 'FREIGEGEBEN'}")
 
-        mitglieder = {}
-        if lp:
-            conn.search(basedn, "(&(objectClass=user)(sophomorixRole=student)"
-                        f"(memberOf:1.2.840.113556.1.4.1941:={escape_filter_chars(lp['dn'])}))",
-                        attributes=["sAMAccountName", "sophomorixAdminClass"])
-            for e in conn.entries:
-                mitglieder[str(e.sAMAccountName)] = str(e.sophomorixAdminClass)
-            log(f"  {len(mitglieder)} Azubis im Projekt (direkt oder über Klassen)")
-            info = st.setdefault("info", {})       # für die Abrechnung, bleibt nach dem Löschen erhalten
-            info["lehrkraefte"] = [klarname(a) for a in lp["admins"]]
-            info["klassen"] = sorted(set(info.get("klassen", [])) | {k for k in mitglieder.values() if k})
-            if lp["angelegt"]:
-                info["angelegt"] = lp["angelegt"].isoformat()
+    def dateien(i, inhalt):
+        if args.probelauf or not (inhalt or os.path.isdir(os.path.join(kigw.KEYDIR, i))):
+            return
+        pdir = ordner(os.path.join(kigw.KEYDIR, i))
+        for name, text in inhalt.items():
+            schreibe(os.path.join(pdir, name), text)
+        for f in os.listdir(pdir):
+            if f.endswith(".txt") and f not in inhalt:
+                os.remove(os.path.join(pdir, f))
 
-        if not st["team_id"] and not mitglieder:
-            continue
-        if not st["team_id"]:
-            res = api.post("/team/new", {"team_alias": projekt, "models": modelle})
-            st["team_id"] = res.get("team_id")
-            st["modelle"] = modelle
-            log(f"  Team angelegt: {st['team_id']}")
-        if st["team_id"] and st.get("modelle") != modelle:
-            api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
-            st["modelle"] = modelle
-
-        for sam, klasse in sorted(mitglieder.items()):
-            a = st["azubis"].get(sam)
-            if a is None:
-                alias = pseudonym(salt, projekt, sam)
-                soll = {"max_budget": tagesbudget, "models": modelle, "rpm_limit": rpm}
-                res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"],
-                                                 "budget_duration": "1d",
-                                                 "metadata": {"projekt": projekt, "klasse": klasse}, **soll})
-                if res.get("key"):
-                    st["azubis"][sam] = neuer_eintrag(alias, res["key"], soll, home)
-                log(f"  neuer Key {alias} (Klasse {klasse})")
-            elif a["gesperrt"]:
-                api.post("/key/unblock", {"key": a["token"]})
-                a["gesperrt"] = False
-                log(f"  {a['alias']} wieder in der Gruppe - Key freigegeben")
-
-        for sam, a in st["azubis"].items():
-            if sam not in mitglieder and not a["gesperrt"]:
-                api.post("/key/block", {"key": a["token"]})
-                a["gesperrt"] = True
-                log(f"  {a['alias']} nicht mehr in der Gruppe - Key gesperrt")
-
-        # Tagesbudget: Erhöhung durch die Lehrkraft gilt nur am Tag, an dem sie gemacht wurde
-        for sam, a in st["azubis"].items():
-            if a["gesperrt"]:
-                continue
-            e = erhoehungen.get(projekt, {}).get(sam)
-            budget = float(e["budget"]) if e and e.get("datum") == heute.isoformat() else tagesbudget
-            a.setdefault("max_budget", a.pop("budget", tagesbudget))
-            key_abgleichen(api, a, {"max_budget": budget, "models": modelle, "rpm_limit": rpm}, projekt)
-
-        soll_gesperrt = not aktiv
-        if st["team_id"] and st["team_gesperrt"] != soll_gesperrt:
-            api.post("/team/block" if soll_gesperrt else "/team/unblock", {"team_id": st["team_id"]})
-            st["team_gesperrt"] = soll_gesperrt
-            log(f"  Gruppe {'GESPERRT' if soll_gesperrt else 'FREIGEGEBEN'}")
-
-        if not args.probelauf:
-            pdir = ordner(os.path.join(kigw.KEYDIR, projekt))
-            soll_dateien = set()
+    try:
+        for i, st in sorted(state.items()):           # beendet: Gruppe zu, Keys und Buchungen bleiben für die Abrechnung
             for sam, a in st["azubis"].items():
-                if not a["gesperrt"] and home:
-                    schreibe(os.path.join(pdir, f"{sam}.txt"),
-                             zugangstext(projekt, S, api_url, a.get("key") or ohne_klartext(api_url), termine, heute))
-                    soll_dateien.add(f"{sam}.txt")
-            for f in os.listdir(pdir):
-                if f.endswith(".txt") and f not in soll_dateien:
-                    os.remove(os.path.join(pdir, f))
+                kigw.key_eintrag(a, home)
+                web_key_uebernehmen(api, a, neue.get(i, {}).get(sam), i)
+            if i not in laufend:
+                gruppe(st, True)
+                st["heute"] = {"datum": heute.isoformat(), "aktiv": False, "grund": "beendet"}
+                st["tage"] = []
+                dateien(i, {})
 
-    lehrkraefte_abgleichen(S, conn, api, salt, api_url, args.probelauf, jetzt)
+        for i, f in sorted(laufend.items()):
+            if not kigw.NAME_RE.match(i):             # Kennung wird Ordnername
+                continue
+            st = state.setdefault(i, {"team_id": None, "team_gesperrt": None, "azubis": {}})
+            tage = sorted(t for t in kigw.freigabe_tage(web, i, f) if t >= heute)
+            bereit = verzeichnis.bereit(V, f)
+            aktiv, grund = heute in tage, "Termin" if heute in tage else "heute kein Termin"
+            if aktiv and deckel["gesperrt"]:
+                aktiv, grund = False, deckel["gesperrt"]
+            elif aktiv and not bereit and st["team_gesperrt"] is not False:
+                # laufende Gruppen bleiben offen, neue erst mit bekannten Azubis
+                aktiv, grund = False, "Azubis werden noch aus linuxmuster geladen"
+            log(f"Freigabe {i}: {'AKTIV' if aktiv else 'inaktiv'} am {heute} ({grund})")
+            st["heute"] = {"datum": heute.isoformat(), "aktiv": aktiv, "grund": grund}     # für „Mein KI-Zugang“
+            st["tage"] = [t.isoformat() for t in tage[:10]]
+
+            info = st.setdefault("info", {})          # für die Abrechnung, bleibt nach dem Ende erhalten
+            info["titel"] = f.get("titel") or i
+            info["lehrkraefte"] = [f["lehrkraft"]] if f.get("lehrkraft") else info.get("lehrkraefte", [])
+            mitglieder = None
+            if bereit:
+                mitglieder = verzeichnis.mitglieder(V, f)
+                log(f"  {len(mitglieder)} Azubis")
+                info["klassen"] = sorted(set(info.get("klassen", [])) | {p["klasse"] for p in mitglieder.values() if p["klasse"]})
+
+            if mitglieder and not st["team_id"]:
+                res = api.post("/team/new", {"team_alias": i, "models": modelle})
+                st["team_id"] = res.get("team_id")
+                st["modelle"] = modelle
+                log(f"  Team angelegt: {st['team_id']}")
+            if st["team_id"] and st.get("modelle") != modelle:
+                api.post("/team/update", {"team_id": st["team_id"], "models": modelle})
+                st["modelle"] = modelle
+
+            tagesbudget = kigw.freigabe_budget(f, A)
+            for sam, p in sorted((mitglieder or {}).items()):
+                a = st["azubis"].get(sam)
+                if a is None:
+                    alias = pseudonym(salt, i, sam)
+                    soll = {"max_budget": tagesbudget, "models": modelle, "rpm_limit": rpm}
+                    res = api.post("/key/generate", {"key_alias": alias, "team_id": st["team_id"],
+                                                     "budget_duration": "1d",
+                                                     "metadata": {"projekt": i, "klasse": p["klasse"]}, **soll})
+                    if res.get("key"):
+                        st["azubis"][sam] = neuer_eintrag(alias, res["key"], soll, home)
+                    log(f"  neuer Key {alias} (Klasse {p['klasse']})")
+                elif a["gesperrt"]:
+                    api.post("/key/unblock", {"key": a["token"]})
+                    a["gesperrt"] = False
+                    log(f"  {a['alias']} wieder dabei - Key freigegeben")
+
+            for sam, a in st["azubis"].items():
+                if mitglieder is not None and sam not in mitglieder and not a["gesperrt"]:
+                    api.post("/key/block", {"key": a["token"]})
+                    a["gesperrt"] = True
+                    log(f"  {a['alias']} nicht mehr dabei - Key gesperrt")
+
+            # Tagesbudget: Erhöhung durch die Lehrkraft gilt nur am Tag, an dem sie gemacht wurde
+            for sam, a in st["azubis"].items():
+                if a["gesperrt"]:
+                    continue
+                e = erhoehungen.get(i, {}).get(sam)
+                budget = max(float(e["budget"]), tagesbudget) if e and e.get("datum") == heute.isoformat() else tagesbudget
+                a.setdefault("max_budget", a.pop("budget", tagesbudget))
+                key_abgleichen(api, a, {"max_budget": budget, "models": modelle, "rpm_limit": rpm}, i)
+
+            gruppe(st, not aktiv)
+            dateien(i, {f"{sam}.txt": zugangstext(info["titel"], S, api_url, a.get("key") or ohne_klartext(api_url),
+                                                  tage, heute, tagesbudget)
+                        for sam, a in st["azubis"].items() if home and not a["gesperrt"]})
+    finally:                                      # auch bei einem Abbruch: schon angelegte Keys nicht vergessen
+        if not args.probelauf:
+            kigw.json_schreiben(kigw.STATE, state, 0o640)
+
+    lehrkraefte_abgleichen(S, V, web, api, salt, api_url, args.probelauf, jetzt)
 
     if not args.probelauf:
         kigw.json_schreiben(kigw.DECKEL, deckel, 0o640)
-        kigw.json_schreiben(kigw.STATE, state, 0o640)
 
 
 def ein_lauf(argv=None):

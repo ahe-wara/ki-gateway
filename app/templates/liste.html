@@ -1,10 +1,14 @@
 {% extends "base.html" %}{% block inhalt %}
-<div class="karte"><h1>Meine KI-Projekte</h1>
-{% if projekte %}<ul>{% for p in projekte %}<li><a href="{{ url_for('projekt', projekt=p) }}">{{ p }}</a></li>{% endfor %}</ul>
-{% else %}<p>Sie sind in keinem KI-Projekt Admin.</p>{% endif %}
-<p class="hinweis">Neues KI-Projekt: in der linuxmuster-Oberfläche unter „Einschreiben“ → „Projekte“ ein Projekt anlegen,
-dessen Name mit <b>{{ S.azubis.praefix }}</b> beginnt, und Azubis oder Klassen hinzufügen.
-Ohne weitere Angabe ist es {{ S.azubis.standard_tage }} Tag(e) ab der Anlage freigegeben. Eine Zahl am Ende verlängert das:
-<b>{{ S.azubis.praefix }}hausmesse-3</b> = 3 Tage (höchstens {{ S.azubis.max_tage }}). Einzelne Tage lassen sich danach hier im Kalender eintragen.
-„Beitretbar“ bitte nicht anhaken.</p></div>
+<div class="karte"><h1>Meine Freigaben</h1>
+<p class="hinweis">Eine Freigabe gibt Klassen an bestimmten Tagen einen KI-Zugang. Die Azubis holen ihren Key unter „Mein KI-Zugang“ selbst ab.</p>
+<p><a class="knopf" href="{{ url_for('freigabe_neu') }}">Neue Freigabe</a></p>
+{% if laufend %}<table class="liste"><tr><th>Titel</th><th>Klassen</th><th>Azubis</th><th>Tage</th><th>Heute</th></tr>
+{% for p in laufend %}<tr><td><a href="{{ url_for('freigabe', i=p.id) }}">{{ p.titel }}</a></td>
+<td>{{ p.klassen|join(', ') or '–' }}{% if p.einzeln %} <span class="hinweis">+ {{ p.einzeln }} einzeln</span>{% endif %}</td><td>{{ p.azubis }}</td>
+<td>{% if p.kommend|length == 1 %}{{ p.kommend[0].strftime('%d.%m.%Y') }}{% else %}{{ p.kommend|length }} Tage bis {{ p.kommend[-1].strftime('%d.%m.%Y') }}{% endif %}</td>
+<td>{% if heute in p.kommend %}<span class="status an">Termin</span>{% else %}ab {{ p.kommend[0].strftime('%d.%m.') }}{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p>Sie haben zurzeit keine laufende Freigabe.</p>{% endif %}</div>
+{% if beendet %}<div class="karte"><h2>Beendet</h2><table class="liste"><tr><th>Titel</th><th>Klassen</th><th>Letzter Tag</th></tr>
+{% for p in beendet %}<tr><td><a href="{{ url_for('freigabe', i=p.id) }}">{{ p.titel }}</a></td><td>{{ p.klassen|join(', ') or '–' }}</td>
+<td>{{ p.letzter.strftime('%d.%m.%Y') if p.letzter else '–' }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}

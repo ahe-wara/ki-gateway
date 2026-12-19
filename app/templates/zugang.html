@@ -14,17 +14,17 @@ Ein früherer Key funktioniert ab sofort nicht mehr.</p>
 function kopieren(b){navigator.clipboard.writeText(document.getElementById('key').textContent).then(function(){b.textContent='Kopiert ✓'})}
 function herunterladen(){var a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob([document.getElementById('dateitext').value],{type:'text/plain'}));
- a.download='KI-Zugang-{{ karte.projekt }}.txt';a.click();URL.revokeObjectURL(a.href)}
+ a.download='KI-Zugang.txt';a.click();URL.revokeObjectURL(a.href)}
 </script></div>
 {% else %}
 <div class="karte"><h1>Mein KI-Zugang</h1>
 {% if not karten %}<p>{% if session.lehrkraft %}Für Ihr Konto gibt es noch keinen Lehrkräfte-Key. Er entsteht wenige Minuten
-nach der Freigabe durch die IT.{% else %}Du bist noch in keinem KI-Projekt. Deine Lehrkraft trägt dich oder deine Klasse in ein
-Projekt ein; wenige Minuten danach erscheint dein Zugang hier.{% endif %}</p>
+nach der Freigabe durch die IT.{% else %}Für dich gibt es gerade keine Freigabe. Sobald deine Lehrkraft deine Klasse
+freigibt, erscheint dein Zugang hier.{% endif %}</p>
 {% else %}<p class="hinweis">Jeder Zugang hat einen eigenen Key. Er gilt nur an den freigegebenen Tagen und nur bis zum Tagesbudget.</p>{% endif %}
 </div>
 {% for k in karten %}
-<div class="karte"><h2>{% if k.lehrkraft %}Lehrkräfte-Zugang{% else %}Projekt {{ k.projekt }}{% endif %}
+<div class="karte"><h2>{% if k.lehrkraft %}Lehrkräfte-Zugang{% else %}{{ k.titel }}{% endif %}
  {% if k.frei %}<span class="status an">heute freigegeben</span>{% elif k.frei == false %}<span class="status aus">heute gesperrt</span>{% endif %}</h2>
 {% if k.grund and not k.frei %}<p class="hinweis">{{ k.grund }}</p>{% endif %}
 {% if not k.lehrkraft %}<div class="feld"><label>Freigegebene Tage</label><span>{% for t in k.tage %}{{ t.strftime('%d.%m.') }}{% if not loop.last %}, {% endif %}{% else %}keine weiteren{% endfor %}</span></div>{% endif %}

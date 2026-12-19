@@ -119,20 +119,17 @@ mit „X-Forwarded-For“ und <code>timeout server</code> von mindestens 300 Sek
 
 {% elif schritt == 'budgets' %}
 <form method="post">{{ csrf() }}
-<div class="karte"><h2>Azubis (Projekte)</h2>
-<div class="feld"><label>Projekt-Präfix</label><input type="text" name="praefix" value="{{ A.praefix }}"></div>
-<div class="feld"><label>Laufzeit ohne Zahl im Namen</label><span><input type="number" name="standard_tage" value="{{ A.standard_tage }}" min="1"> Tag(e) ab Anlage</span></div>
-<div class="feld"><label>Höchste Laufzeit</label><span><input type="number" name="max_tage" value="{{ A.max_tage }}" min="1"> Tage (z. B. <code>{{ A.praefix }}hausmesse-3</code>)</span></div>
-<div class="feld"><label>Tagesbudget pro Azubi</label><span><input type="text" name="tagesbudget" value="{{ A.tagesbudget|euro }}" size="6"> €</span></div>
+<div class="karte"><h2>Azubis (Freigaben)</h2>
+<div class="feld"><label>Tagesbudget pro Azubi</label><span><input type="text" name="tagesbudget" value="{{ A.tagesbudget|euro }}" size="6"> € (Vorschlag, die Lehrkraft kann es je Freigabe ändern)</span></div>
 <div class="feld"><label>Anfragen pro Minute</label><input type="number" name="rpm" value="{{ A.rpm }}" min="1"></div>
-<div class="feld"><label>Erhöhung durch Lehrkraft</label><span>in Schritten von <input type="text" name="schritt" value="{{ A.schritt|euro }}" size="5"> € bis höchstens <input type="text" name="max_tagesbudget" value="{{ A.max_tagesbudget|euro }}" size="5"> € (nur für den Tag)</span></div>
+<div class="feld"><label>Erhöhung durch Lehrkraft</label><span>in Schritten von <input type="text" name="schritt" value="{{ A.schritt|euro }}" size="5"> € bis höchstens <input type="text" name="max_tagesbudget" value="{{ A.max_tagesbudget|euro }}" size="5"> € (auch Obergrenze für das Budget einer Freigabe)</span></div>
 </div>
 <div class="karte"><h2>Schul-Deckel (alle Azubis zusammen)</h2>
 <div class="feld"><label>pro Tag</label><span><input type="text" name="deckel_tag" value="{{ S.deckel.tag|euro }}" size="7"> € (0 = kein Deckel)</span></div>
 <div class="feld"><label>pro Woche</label><span><input type="text" name="deckel_woche" value="{{ S.deckel.woche|euro }}" size="7"> €</span></div>
-<p class="hinweis">Ist ein Deckel erreicht, sind alle Projekte bis zum nächsten Tag bzw. Montag gesperrt.</p></div>
+<p class="hinweis">Ist ein Deckel erreicht, sind alle Freigaben bis zum nächsten Tag bzw. Montag gesperrt.</p></div>
 <div class="karte"><h2>Lehrkräfte</h2>
-<p><label><input type="checkbox" name="lk_aktiv" value="1" {% if LK.aktiv %}checked{% endif %}> Jede aktive Lehrkraft bekommt einen eigenen Key (Datei <code>KI-Zugang-lehrkraefte.txt</code> im Home)</label></p>
+<p><label><input type="checkbox" name="lk_aktiv" value="1" {% if LK.aktiv %}checked{% endif %}> Jede aktive Lehrkraft bekommt einen eigenen Key (unter „Mein KI-Zugang“)</label></p>
 <div class="feld"><label>Monatsbudget pro Lehrkraft</label><span><input type="text" name="lk_budget" value="{{ LK.monatsbudget|euro }}" size="6"> €</span></div>
 <div class="feld"><label>Anfragen pro Minute</label><input type="number" name="lk_rpm" value="{{ LK.rpm }}"></div>
 <div class="feld"><label>Monatsdeckel alle Lehrkräfte</label><span><input type="text" name="lk_deckel" value="{{ LK.deckel_monat|euro }}" size="7"> € (zählt nicht zum Schul-Deckel)</span></div>
@@ -167,15 +164,13 @@ Die Frist mit dem Datenschutzbeauftragten abstimmen.</p>
 Dafür ist auf dem linuxmuster-Server nichts nötig. Dieser Schritt ist optional.</p></div>
 <div class="karte"><h2>Zusätzlich: Zugangsdateien in die Home-Laufwerke</h2>
 <p class="hinweis">Mit dem Skript auf dem linuxmuster-Server holt der Server alle 5 Minuten die Zugangsdateien vom Gateway ab und legt sie als
-<code>KI-Zugang-&lt;projekt&gt;.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
-Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und die Terminliste ablegen.
+<code>KI-Zugang-&lt;kennung&gt;.txt</code> ins Home der Azubis (Lehrkräfte: <code>KI-Zugang-lehrkraefte.txt</code>).
+Das Gateway hat keine Rechte auf dem Server; der Server darf auf dem Gateway nur diese Dateien lesen und den Zeitpunkt des Abrufs ablegen.
 Er verbindet sich per SSH auf Port <b>{{ ssh_port }}</b> des Gateways (Firewall dazwischen: freigeben).</p>
-<p class="hinweis">Dafür muss das Gateway die Keys im Klartext aufbewahren. Ohne diese Option speichert es nur Prüfsummen.
-Die Terminliste <code>KI-Termine.csv</code> kommt ebenfalls über das Skript.</p>
+<p class="hinweis">Dafür muss das Gateway die Keys im Klartext aufbewahren. Ohne diese Option speichert es nur Prüfsummen.</p>
 <form method="post">{{ csrf() }}
 <div class="feld"><label>Key zusätzlich ins Home-Laufwerk legen</label><span><input type="checkbox" name="home" value="1" {{ 'checked' if V.home }}> ja (Skript auf dem Server nötig)</span></div>
 <div class="feld"><label>Adresse des Gateways für den Server</label><input type="text" name="adresse" value="{{ V.adresse or (ips[-1] if ips else '') }}"></div>
-<div class="feld"><label>Terminliste auf dem Server</label><input type="text" name="termine_csv" value="{{ V.termine_csv }}"></div>
 <p><button class="knopf">Speichern</button></p></form>
 {% if V.adresse %}<h3>Einrichten auf dem linuxmuster-Server</h3>
 <ol><li><a class="knopf klein" href="{{ url_for('server_skript') }}">ki-gateway-server.sh herunterladen</a></li>

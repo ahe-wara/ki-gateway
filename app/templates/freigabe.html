@@ -1,0 +1,82 @@
+{% extends "base.html" %}{% block inhalt %}
+<p><a href="{{ url_for('start') }}">← Meine Freigaben</a></p>
+<div class="karte"><h1>{{ f.titel }}</h1>
+Heute: {% if not kommend %}<span class="status aus">beendet</span>
+{% elif heute not in tage %}<span class="status aus">gesperrt</span> <span class="hinweis">nächster Termin {{ kommend[0].strftime('%d.%m.%Y') }}</span>
+{% elif gesperrt is none or not bereit %}<span class="status aus">wird eingerichtet …</span>
+{% elif gesperrt %}<span class="status aus">gesperrt</span>{% else %}<span class="status an">freigegeben</span>{% endif %}
+<p class="hinweis">{{ f.klassen|join(', ') or 'Ohne Klasse' }} · {{ azubis|length }} Azubis · {{ budget|euro }} € pro Tag und Azubi · Kennung {{ i }}</p>
+{% if not bereit and kommend %}<p class="meldung">{% if fehler %}linuxmuster ist gerade nicht erreichbar. Die Azubis kommen dazu, sobald es wieder antwortet.{% else %}Die Azubis werden aus linuxmuster geladen. Bitte in einigen Sekunden neu laden.{% endif %}</p>{% endif %}
+{% for k in weg %}<p class="meldung">Die Klasse <b>{{ k }}</b> gibt es in linuxmuster nicht mehr oder sie ist leer. Ihre bisherigen Azubis bleiben in dieser Freigabe.
+Neue kommen nur dazu, wenn Sie unten die neue Klasse wählen.</p>{% endfor %}
+{% if deckel %}<div class="deckel">
+<div>Schule heute: <b>{{ deckel.tag|euro }} €</b> von {{ deckel.tag_max|euro }} €<br>
+<span class="balken"><span class="{% if deckel.tag >= deckel.tag_max %}voll{% elif deckel.tag >= 0.8 * deckel.tag_max %}knapp{% endif %}" style="width:{{ [100, deckel.tag / deckel.tag_max * 100 if deckel.tag_max else 0]|min|round(0) }}%"></span></span></div>
+<div>Schule diese Woche: <b>{{ deckel.woche|euro }} €</b> von {{ deckel.woche_max|euro }} €<br>
+<span class="balken"><span class="{% if deckel.woche >= deckel.woche_max %}voll{% elif deckel.woche >= 0.8 * deckel.woche_max %}knapp{% endif %}" style="width:{{ [100, deckel.woche / deckel.woche_max * 100 if deckel.woche_max else 0]|min|round(0) }}%"></span></span></div>
+</div>{% if deckel.gesperrt %}<p class="status aus" style="margin-top:.8rem">{{ deckel.gesperrt }}</p>{% endif %}{% endif %}</div>
+
+<div class="karte"><h2>Freigabetage</h2>
+<p class="hinweis">Tag anklicken = freigeben, nochmal anklicken = wieder entfernen.</p>
+<form method="post" action="{{ url_for('termine', i=i) }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="aktion" value="tag"><div class="monate">
+{% for mo in monate %}<table class="kal"><caption><b>{{ mo.titel }}</b></caption>
+<tr>{% for w in wochentage %}<th>{{ w }}</th>{% endfor %}</tr>
+{% for woche in mo.wochen %}<tr>{% for t in woche %}
+<td class="{% if t.month != mo.monat %}fremd{% endif %}{% if t.weekday() >= 5 %} we{% endif %}">
+<button name="tag" value="{{ t.isoformat() }}" class="{% if t in tage %}frei{% endif %}{% if t == heute %} heute{% endif %}"
+ {% if t < heute %}disabled{% endif %} title="{{ t.strftime('%d.%m.%Y') }}">{{ t.day }}</button></td>
+{% endfor %}</tr>{% endfor %}</table>{% endfor %}</div></form>
+
+<h2 style="margin-top:1.4rem">Zeitraum eintragen</h2>
+<form method="post" action="{{ url_for('termine', i=i) }}" class="zeile">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="zeitraum">
+von <input type="date" name="von" required value="{{ heute.isoformat() }}"> bis <input type="date" name="bis">
+{% for w in wochentage %}<label><input type="checkbox" name="wt" value="{{ loop.index0 }}" {% if loop.index0 < 5 %}checked{% endif %}>{{ w }}</label>{% endfor %}
+<button class="knopf">Eintragen</button></form>
+<p class="hinweis">Beispiel „jeden Dienstag bis Ostern“: von heute bis zum Ferienbeginn, nur „Di“ anhaken.</p>
+{% if kommend %}<p>Kommende Tage: {{ kommend|length }} ({{ kommend[0].strftime('%d.%m.') }} bis {{ kommend[-1].strftime('%d.%m.%Y') }})</p>
+<form method="post" action="{{ url_for('termine', i=i) }}" onsubmit="return confirm('Freigabe beenden? Alle kommenden Tage werden gelöscht, die Keys sind dann gesperrt.')">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="alle_loeschen">
+<button class="knopf hell klein">Freigabe beenden</button></form>{% endif %}</div>
+
+<div class="karte" id="azubis"><h2>Azubis und Verbrauch</h2>
+<p class="hinweis">Tagesbudget normal {{ budget|euro }} €. Erhöhen gilt nur für heute, höchstens bis {{ A.max_tagesbudget|euro }} € pro Azubi.</p>
+{% if kommend %}<table class="liste"><tr><th>Name</th><th>Klasse</th><th>Verbrauch heute</th><th></th></tr>
+{% for a in azubis %}<tr><td>{{ a.name }}</td><td>{{ a.klasse }}{% if a.einzeln %} <span class="hinweis">einzeln</span>{% endif %}</td>
+<td>{% if not a.key %}<span class="hinweis">Key wird gerade angelegt …</span>
+{% elif a.budget is none %}<span class="hinweis">nicht abrufbar</span>
+{% else %}{% set pz = [100, (a.spend / a.budget * 100) if a.budget else 100]|min %}
+<span class="balken"><span class="{% if pz >= 100 %}voll{% elif pz >= 80 %}knapp{% endif %}" style="width:{{ pz|round(0) }}%"></span></span>
+{{ a.spend|euro }} von {{ a.budget|euro }} €{% if a.reset %} <span class="hinweis">· neu ab {{ a.reset }}</span>{% endif %}{% endif %}</td>
+<td style="white-space:nowrap;text-align:right">{% if a.key and a.budget is not none and a.budget < A.max_tagesbudget and not (deckel and deckel.gesperrt) %}
+<form method="post" action="{{ url_for('budget', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="knopf klein" name="sam" value="{{ a.sam }}">+{{ A.schritt|euro }} €</button></form>{% endif %}
+<form method="post" action="{{ url_for('azubi', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="ohne">
+<button class="knopf hell klein" name="sam" value="{{ a.sam }}">Abwählen</button></form></td></tr>
+{% else %}<tr><td colspan="4">Noch keine Azubis in dieser Freigabe.</td></tr>{% endfor %}
+</table>
+{% if azubis %}<form method="post" action="{{ url_for('budget', i=i) }}" style="margin-top:.8rem">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="knopf hell" name="sam" value="*alle*" {% if deckel and deckel.gesperrt %}disabled{% endif %}>Alle +{{ A.schritt|euro }} € für heute</button></form>{% endif %}
+{% if ohne %}<p>Abgewählt: {% for sam, name in ohne %}<form method="post" action="{{ url_for('azubi', i=i) }}" style="display:inline"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="dazu">
+{{ name }} <button class="knopf hell klein" name="sam" value="{{ sam }}">Wieder dazu</button></form> {% endfor %}</p>{% endif %}
+<h3>Einzelne Azubis dazunehmen</h3>
+<form method="post" action="{{ url_for('azubi_suche', i=i) }}#azubis" class="zeile"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="text" name="suche" value="{{ gesucht }}" placeholder="Name oder Benutzername" minlength="2" required> <button class="knopf hell klein">Suchen</button></form>
+{% if treffer is not none %}<table class="liste" style="margin-top:.6rem">{% for t in treffer[:20] %}<tr><td>{{ t.name }}</td><td>{{ t.klasse }}</td><td style="text-align:right">
+{% if t.dabei %}<span class="hinweis">schon dabei</span>{% else %}<form method="post" action="{{ url_for('azubi', i=i) }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="aktion" value="dazu">
+<button class="knopf klein" name="sam" value="{{ t.sam }}">Dazunehmen</button></form>{% endif %}</td></tr>
+{% else %}<tr><td>Niemand gefunden.</td></tr>{% endfor %}</table>{% if treffer|length > 20 %}<p class="hinweis">Nur die ersten 20 von {{ treffer|length }} Treffern. Bitte genauer suchen.</p>{% endif %}{% endif %}
+{% else %}<p>Die Freigabe ist beendet. Die Namen der Azubis speichert das Gateway nur, solange sie läuft. Mit neuen Tagen läuft sie weiter.</p>{% endif %}</div>
+
+<div class="karte"><h2>Titel, Klassen und Budget ändern</h2>
+<form method="post" action="{{ url_for('aendern', i=i) }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<div class="feld"><label for="titel">Titel</label><input type="text" id="titel" name="titel" maxlength="60" required value="{{ f.titel }}"></div>
+<div class="feld"><label for="budget">Tagesbudget pro Azubi</label><span><input type="text" id="budget" name="budget" size="6" value="{{ budget|euro }}"> € (höchstens {{ A.max_tagesbudget|euro }} €)</span></div>
+<h3>Klassen</h3>{% include "_klassen.html" %}
+<p><button class="knopf">Speichern</button></p></form>
+<form method="post" action="{{ url_for('abgleich') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="zurueck" value="{{ i }}">
+<p class="hinweis">Änderungen in linuxmuster (neue Azubis, Klassenwechsel) übernimmt das Gateway jede Nacht.
+<button class="knopf hell klein">Jetzt aktualisieren</button></p></form></div>
+{% endblock %}

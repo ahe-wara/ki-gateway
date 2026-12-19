@@ -19,33 +19,25 @@ echo '{% if port == 22 %}{{ gw }}{% else %}[{{ gw }}]:{{ port }}{% endif %} {{ h
 cat > /usr/local/sbin/ki-gateway-verteilen.sh <<'SKRIPT'
 #!/bin/bash
 # ki-gateway-verteilen.sh - läuft auf dem linuxmuster-Server (root, alle 5 Minuten per cron)
-#  1. bringt die Terminliste der Lehrkräfte zum Gateway
-#  2. holt die Zugangsdateien vom Gateway ab
-#  3. legt sie als KI-Zugang-<projekt>.txt ins Home-Laufwerk (nur für den Besitzer lesbar)
+#  1. holt die Zugangsdateien vom Gateway ab
+#  2. legt sie als KI-Zugang-<kennung>.txt ins Home-Laufwerk (nur für den Besitzer lesbar)
 #     und entfernt Dateien von Personen, die nicht mehr dabei sind
 # Das Gateway hat keine Rechte auf dem Server: der Server holt ab.
 set -u
 GW=abholen@{{ gw }}
-TERMINE={{ csv }}
 ABLAGE=/var/lib/ki-gateway-verteilung
 LISTE=$ABLAGE/.verteilt
 SSH="ssh -p {{ port }} -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/ki-gateway_known_hosts"
 
 mkdir -p "$ABLAGE/keys" && chmod 700 "$ABLAGE"
 
-# 1. Terminliste zum Gateway (Schlüssel darf dort nur in den Termine-Ordner schreiben)
-if [ -f "$TERMINE" ]; then
-  rsync -t -e "$SSH -i /root/.ssh/ki-gateway_termine" "$TERMINE" "$GW:KI-Termine.csv" \
-    || echo "Terminliste konnte nicht übertragen werden"
-fi
-
-# 2. Zugangsdateien abholen (Schlüssel darf dort nur den keys-Ordner lesen)
+# 1. Zugangsdateien abholen (Schlüssel darf dort nur den keys-Ordner lesen)
 rsync -rt --delete -e "$SSH -i /root/.ssh/ki-gateway_keys" "$GW:" "$ABLAGE/keys/" \
   || { echo "Abholen fehlgeschlagen - keine Änderungen an den Home-Laufwerken"; exit 1; }
 date '+%Y-%m-%d %H:%M:%S' > "$ABLAGE/letzter-abruf"
 rsync -t -e "$SSH -i /root/.ssh/ki-gateway_termine" "$ABLAGE/letzter-abruf" "$GW:letzter-abruf" 2>/dev/null || true
 
-# 3. in die Home-Laufwerke verteilen
+# 2. in die Home-Laufwerke verteilen
 # Sicherheit: Was vom Gateway kommt, wird geprüft (Namen, Größe, nur Azubis und Lehrkräfte). Ins Home-Laufwerk
 # schreibt root so, dass keine Verknüpfung (Symlink) darin befolgt wird: Datei neu anlegen, dann umbenennen.
 neu=$(mktemp)

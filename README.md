@@ -1,17 +1,17 @@
 # KI-Gateway – Anleitung für Admins
 
-KI-Zugänge für Azubis und Lehrkräfte über einen oder mehrere KI-Anbieter (z. B. DeutschlandGPT, Mistral, eigener Ollama-Server), gesteuert über linuxmuster-Projekte.
+KI-Zugänge für Azubis und Lehrkräfte über einen oder mehrere KI-Anbieter (z. B. DeutschlandGPT, Mistral, eigener Ollama-Server), von den Lehrkräften pro Klasse freigegeben. Konten und Klassen kommen aus linuxmuster.
 Alles Einstellbare geht im Browser. Nur die Erstinstallation ist ein Befehl.
 
 > **Vorabversion (1.0.0-rc).** Entwickelt und getestet an einer Berufsschule in Baden-Württemberg mit linuxmuster.net 7.x
 > (eine Schule, ein Server). Rückmeldungen über die Issues sind willkommen.
 
-**Was es macht:** Eine Lehrkraft legt in linuxmuster ein Projekt mit dem Präfix `p_ki_` an und trägt Klassen oder Azubis ein.
-Das Gateway erzeugt für jede Person einen eigenen API-Key mit Tagesbudget, gültig nur an den Projekttagen. Die
+**Was es macht:** Eine Lehrkraft legt im Gateway eine Freigabe an: Klassen wählen, Titel, Tage im Kalender, Tagesbudget.
+Das Gateway erzeugt für jede Person einen eigenen API-Key, gültig nur an diesen Tagen. Die
 Azubis holen ihn selbst im Gateway ab (Anmeldung mit dem linuxmuster-Konto, Seite „Mein KI-Zugang“). Die Azubis nutzen ihn in jedem Werkzeug, das die OpenAI-API spricht.
-Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Projekt sind dabei.
+Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Freigabe sind dabei.
 
-**Voraussetzungen:** linuxmuster.net 7.x (LDAPS, sophomorix-Projekte), ein Ubuntu-24.04-Server im Schulnetz,
+**Voraussetzungen:** linuxmuster.net 7.x (LDAPS, sophomorix), ein Ubuntu-24.04-Server im Schulnetz,
 ein Vertrag mit einem KI-Anbieter (oder ein eigener Ollama/vLLM-Server).
 
 **Datenschutz in Kürze:** Der KI-Anbieter sieht nur Pseudonyme (Key-Namen), keine Klarnamen. Auf dem Gateway speichert LiteLLM pro Anfrage
@@ -44,7 +44,8 @@ die Abholung läuft jetzt über Port 2222 statt 22.
 
 ## 2. Einrichten im Browser
 
-Bilder der Oberfläche: [Einstellungen](docs/einstellungen.png), [System](docs/system.png), [Mein KI-Zugang (Azubis)](docs/mein-ki-zugang.png).
+Bilder der Oberfläche: [Einstellungen](docs/einstellungen.png), [System](docs/system.png), [Mein KI-Zugang (Azubis)](docs/mein-ki-zugang.png),
+[Neue Freigabe](docs/freigabe-neu.png), [Freigabe mit Kalender](docs/freigabe.png), [Verbrauch und Budget](docs/freigabe-budget.png).
 
 Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode eingeben. Der Assistent hat sechs Schritte:
 
@@ -53,9 +54,9 @@ Adresse öffnen, die Zertifikatswarnung einmal bestätigen, Einrichtungscode ein
 | linuxmuster | Server-Adresse, „Zertifikat holen“, Fingerabdruck vergleichen, Lese-Benutzer | Fingerabdruck auf dem Server: `openssl x509 -in /etc/linuxmuster/ssl/server.cert.pem -noout -fingerprint -sha256`. Lese-Benutzer: `global-binduser`, Passwort in `/etc/linuxmuster/.secret/global-binduser`. Verbindung nur per LDAPS (636). |
 | Anbieter und Modelle | Anbieter aus Vorlage hinzufügen (DeutschlandGPT, OpenAI-kompatibel, Mistral, OpenAI, Anthropic, Gemini, Azure, lokaler Server), Adresse und Key eintragen, „Testen und speichern“. Danach in der Tabelle Modelle für Azubis/Lehrkräfte freigeben, Standard- und optional Ausweichmodell wählen | Keys liegen nur in `/opt/ki-gateway/.env` (nur root). Freigabe erst nach Haken „Datenschutz geprüft“. Meldet der Anbieter die Kosten in Euro (DeutschlandGPT: `usage.cost`), Haken „meldet Kosten“ setzen; sonst pro Modell Euro je 1 Mio. Tokens eintragen (0 bei eigenem Server). „schul-modell“ zeigt immer auf das Standardmodell; fällt es aus, antwortet das Ausweichmodell. „Testanfrage senden“ prüft den ganzen Weg. |
 | HTTPS | Hostname, Zertifikat: selbst signiert, Let's Encrypt, eigenes hochladen oder hinter Reverse Proxy | Hostname im linuxmuster-DNS eintragen. Bei „selbst signiert“ das CA-Zertifikat (Link auf der Seite) auf die Schulrechner verteilen. Reverse Proxy: siehe unten. |
-| Budgets und Deckel | Projekt-Präfix, Laufzeit, Tagesbudget, Erhöhung, Schul-Deckel, Lehrkräfte-Keys | Werte wie in der Präsentation vorbelegt (0,50 €/Tag, 15 €/Tag und 75 €/Woche Schule, 10 €/Monat Lehrkraft). |
+| Budgets und Deckel | Tagesbudget (Vorschlag für neue Freigaben), Obergrenze, Erhöhung, Schul-Deckel, Lehrkräfte-Keys | Werte wie in der Präsentation vorbelegt (0,50 €/Tag, 15 €/Tag und 75 €/Woche Schule, 10 €/Monat Lehrkraft). |
 | Rollen | Admins und Abrechnung (linuxmuster-Gruppe und/oder Benutzer), Schulname, Logo | Mindestens ein Admin ist Pflicht. |
-| Verteilung (optional) | Keys zusätzlich als Datei ins Home-Laufwerk, Terminliste: Adresse des Gateways für den Server, Pfad der Terminliste, Skript für den Server | Nur wenn gewünscht: Haken „Key zusätzlich ins Home-Laufwerk legen“, Skript herunterladen, auf den linuxmuster-Server kopieren, dort `bash ki-gateway-server.sh` als root, danach löschen. Ohne Haken speichert das Gateway keine Keys im Klartext. |
+| Verteilung (optional) | Keys zusätzlich als Datei ins Home-Laufwerk: Adresse des Gateways für den Server, Skript für den Server | Nur wenn gewünscht: Haken „Key zusätzlich ins Home-Laufwerk legen“, Skript herunterladen, auf den linuxmuster-Server kopieren, dort `bash ki-gateway-server.sh` als root, danach löschen. Ohne Haken speichert das Gateway keine Keys im Klartext. |
 
 „Einrichtung abschließen“ verbraucht den Code. Danach Anmeldung mit dem linuxmuster-Konto.
 Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
@@ -70,17 +71,39 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
 
 ## 3. Im Alltag
 
-- **Lehrkräfte** legen in der linuxmuster-Oberfläche ein Projekt `p_ki_…` an und fügen Azubis oder Klassen hinzu. Projekt löschen = alles gesperrt.
-- **Azubis** melden sich wenige Minuten später unter `https://<hostname>/` mit ihrem linuxmuster-Konto an und sehen unter
-  **„Mein KI-Zugang“** pro Projekt: freigegebene Tage, Budget heute, API-Adresse, Modell und Beispiele (curl, Python, VS Code).
+- **Lehrkräfte** melden sich mit ihrem linuxmuster-Konto an → **„Neue Freigabe“**: Titel, Klassen, Tage, Tagesbudget.
+  Zuerst stehen die Klassen da, in die die Lehrkraft in linuxmuster eingeschrieben ist, alle übrigen findet die Suche.
+  Mehrere Klassen sind möglich; einzelne Azubis lassen sich dazunehmen oder abwählen. Für eine AG keine Klasse wählen.
+  Auf der Seite der Freigabe: Kalender, Verbrauch mit Klarnamen, Budget für heute erhöhen, Titel/Klassen/Budget ändern, beenden.
+  Jede Lehrkraft sieht nur ihre eigenen Freigaben; jede Änderung steht mit ihrem Namen im Protokoll.
+- **Azubis** melden sich wenige Sekunden später unter `https://<hostname>/` mit ihrem linuxmuster-Konto an und sehen unter
+  **„Mein KI-Zugang“** pro Freigabe: freigegebene Tage, Budget heute, API-Adresse, Modell und Beispiele (curl, Python, VS Code).
   „Key anzeigen“ zeigt den Key genau einmal (Kopieren, als .txt herunterladen); danach erscheint er nur noch maskiert (`sk-…abcd`).
   Verloren: „Neuen Key erzeugen“, der alte ist sofort gesperrt, Budget und Verbrauch von heute bleiben (höchstens 5 neue Keys pro Tag).
-  Mit der Option „Home-Laufwerk“ liegt zusätzlich `KI-Zugang-p_ki_….txt` im Home.
-  Laufzeit: 1 Tag ab Anlage, `p_ki_hausmesse-3` = 3 Tage, oder Tage im Kalender auf der Seite des Gateways.
-- **Seite „Meine Projekte“** (Lehrkräfte): Kalender, Verbrauch mit Klarnamen, Budget für heute erhöhen.
-- **Abrechnung** (Admins und Abrechnung-Konten): Kosten pro Monat und Projekt, CSV für Excel.
+  Mit der Option „Home-Laufwerk“ liegt zusätzlich `KI-Zugang-<kennung>.txt` im Home.
+- **Abrechnung** (Admins und Abrechnung-Konten): Kosten pro Monat und Freigabe mit Lehrkraft und Klassen, CSV für Excel.
 - **Lehrkräfte-Keys**: unter „Mein KI-Zugang“ (mit Option Home-Laufwerk auch als `KI-Zugang-lehrkraefte.txt`), gilt jeden Tag, Monatsbudget.
-- **Terminliste** (optional): `KI-Termine.csv` im Lehrer-Tauschordner (`Projekt;Von;Bis;Lehrkraft;Bemerkung`).
+
+### Abgleich mit linuxmuster
+
+| Wann | Was |
+|---|---|
+| nachts ab 2 Uhr, Knopf „Jetzt aktualisieren“ | Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in laufenden Freigaben |
+| stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren |
+| sofort | Azubis einer Klasse, die neu in einer Freigabe steckt |
+
+Tage, Budgets und Deckel steuert das Gateway jede Minute ohne linuxmuster. Gespeichert werden nur Azubis laufender Freigaben.
+
+- **Klassenwechsel:** Der Azubi verlässt die Freigabe beim nächsten Abgleich (Key gesperrt) und kommt in Freigaben der neuen
+  Klasse dazu. Einzeln dazugenommene Azubis bleiben.
+- **Klasse gelöscht, umbenannt oder leer:** Die bisherigen Azubis bleiben in der Freigabe, die Lehrkraft sieht einen Hinweis
+  und wählt bei Bedarf die neue Klasse.
+- **linuxmuster nicht erreichbar oder Antwort leer:** Der letzte Stand gilt weiter, niemand wird gesperrt. Die Seite „System“
+  zeigt die Störung, neuer Versuch alle 5 Minuten.
+- **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren warten, bis ein Admin sie unter „System“ bestätigt.
+
+Laufende `p_ki_`-Projekte aus Versionen bis 1.0.0-rc3 laufen nach dem Update als Freigabe bis zu ihrem letzten Tag weiter,
+mit denselben Keys. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` wertet das Gateway nicht mehr aus.
 
 API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus „Mein KI-Zugang“. Nur `/v1` ist von außen erreichbar.
 

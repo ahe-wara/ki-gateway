@@ -2,6 +2,23 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc4
+
+- **Freigaben statt linuxmuster-Projekte:** Lehrkräfte wählen unter „Neue Freigabe“ Klassen, Titel, Tage und Tagesbudget
+  direkt im Gateway. Mehrere Klassen, einzelne Azubis dazunehmen oder abwählen, Gruppen ganz ohne Klasse. Eigene Klassen
+  stehen zuerst, die übrigen findet die Suche. Änderungen stehen mit dem Namen der Lehrkraft im Protokoll.
+- **Übergang:** Laufende `p_ki_`-Projekte gehen beim Update als Freigabe bis zu ihrem letzten Tag weiter, Keys, Buchungen und
+  Abrechnung bleiben. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` werden nicht mehr ausgewertet.
+- **Weniger Last auf linuxmuster:** Klassen und Azubis nachts oder per „Jetzt aktualisieren“, gesperrte Konten stündlich. Tage,
+  Budgets und Deckel steuert das Gateway weiter jede Minute, jetzt ohne LDAP. Gespeichert werden nur Azubis laufender Freigaben.
+- **Keine Massensperrung:** Ist linuxmuster nicht erreichbar oder die Antwort leer, gilt der letzte Stand. Fehlen viele Konten
+  auf einmal, bestätigt erst ein Admin. Beides steht auf der Seite „System“.
+- Abrechnung mit Titel der Freigabe; die CSV hat am Ende eine Spalte „Kennung“.
+- Einstellungen: Projekt-Präfix, Laufzeiten und Pfad der Terminliste entfallen. Das Server-Skript für das Home-Laufwerk
+  überträgt keine Terminliste mehr; ein schon installiertes Skript funktioniert weiter.
+- Behoben: Brach ein Lauf ab (z. B. LiteLLM startet gerade), konnten schon angelegte Keys vergessen werden und der nächste
+  Lauf ausfallen.
+
 ## 1.0.0-rc3
 
 - **Key-Abholung im Web:** Azubis melden sich mit ihrem linuxmuster-Konto an und holen ihren Key unter

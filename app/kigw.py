@@ -27,6 +27,8 @@ STATEDIR = f"{BASIS}/state"              # von kisync geschrieben
 STATE = f"{STATEDIR}/state.json"
 LEHRKRAEFTE = f"{STATEDIR}/lehrkraefte.json"
 DECKEL = f"{STATEDIR}/deckel.json"
+VERZEICHNIS = f"{STATEDIR}/verzeichnis.json"          # Klassennamen, Azubis laufender Freigaben (schreibt kisync)
+ALTPROJEKTE = f"{STATEDIR}/altprojekte.json"          # laufende p_ki_-Projekte beim Update auf 1.0.0-rc4
 SALTFILE = f"{STATEDIR}/salt"
 AUFTRAEGE = f"{BASIS}/auftraege"         # gehört kiweb (ein Ordner = ein Mount, damit rename klappt)
 JOBS = f"{AUFTRAEGE}/jobs"               # Aufträge an den Root-Dienst (Path-Unit)
@@ -64,6 +66,7 @@ STANDARD = {
     "standardmodell": "",                 # "anbieter/modell" -> Alias schul-modell
     "ausweichmodell": "",                 # "anbieter/modell" oder leer
     "https": {"hostname": "", "modus": "intern", "email": "", "proxy_ips": ""},
+    # praefix, standard_tage, max_tage: nur noch für die Übernahme laufender p_ki_-Projekte (bis 1.0.0-rc3)
     "azubis": {"praefix": "p_ki_", "standard_tage": 1, "max_tage": 10, "tagesbudget": 0.50, "rpm": 10,
                "max_tagesbudget": 4.00, "schritt": 0.50},
     "deckel": {"tag": 15.00, "woche": 75.00},
@@ -146,6 +149,43 @@ def migriere(s):
     if s["verteilung"].get("home") is None:     # bis 1.0.0-rc2: Verteilung per Skript war der einzige Weg
         s["verteilung"]["home"] = "verteilung" in s["erledigt"]
     return s
+
+
+# ---------------------------------------------------------------- Freigaben
+# Im Web angelegt, in web.json: {"titel", "lehrkraefte": [sam], "lehrkraft": Name, "klassen": [...], "dazu": [sam],
+# "ohne": [sam], "budget": Euro/Tag, "angelegt"}; die Tage stehen in web.json unter "termine".
+def lade_altprojekte():
+    """Beim Update übernommene p_ki_-Projekte, aufgebaut wie Freigaben, mit "tage" aus Name, Kalender oder Terminliste."""
+    try:
+        with open(ALTPROJEKTE) as f:
+            return json.load(f)["projekte"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def freigaben(web, alt=None):
+    """Alle Freigaben: übernommene Projekte, darüber die Angaben aus dem Web."""
+    erg = {i: dict(f) for i, f in (lade_altprojekte() if alt is None else alt).items()}
+    for i, f in web.get("freigaben", {}).items():
+        erg[i] = {**erg.get(i, {}), **f}
+    return erg
+
+
+def freigabe_tage(web, i, f):
+    if f.get("beendet"):
+        return set()
+    # übernommene Projekte: "tage" gilt, bis die Lehrkraft die Tage im Web zum ersten Mal ändert
+    tage = f["tage"] if "tage" in f and not f.get("tage_im_web") else web.get("termine", {}).get(i, [])
+    return {dt.date.fromisoformat(t) for t in tage}
+
+
+def laufende(web, heute, alt=None):
+    """Freigaben mit mindestens einem Tag ab heute."""
+    return {i: f for i, f in freigaben(web, alt).items() if any(t >= heute for t in freigabe_tage(web, i, f))}
+
+
+def freigabe_budget(f, A):
+    return min(float(f.get("budget") or A["tagesbudget"]), float(A["max_tagesbudget"]))
 
 
 def key_token(key):
@@ -430,7 +470,8 @@ def monatsabrechnung(dienst, monat):
     for team_id, alias, anfragen, keys, ein, aus, kosten, tage in zeilen:
         name, v = nach_team.get(team_id, (alias or "ohne Projekt (IT, Tests)", {}))
         info = v.get("info", {})
-        projekte.append({"projekt": name, "lehrkraefte": ", ".join(info.get("lehrkraefte", [])),
+        projekte.append({"projekt": info.get("titel") or name, "kennung": name if info.get("titel") else "",
+                         "lehrkraefte": ", ".join(info.get("lehrkraefte", [])),
                          "klassen": ", ".join(info.get("klassen", [])), "azubis": int(keys), "tage": int(tage),
                          "anfragen": int(anfragen), "tokens": int(ein) + int(aus), "kosten": float(kosten)})
     projekte.sort(key=lambda p: -p["kosten"])
