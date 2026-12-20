@@ -2,6 +2,12 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc7
+
+- **Ausgesetzte Freigaben:** Ist das Konto einer Lehrkraft gesperrt oder gelöscht, heißen ihre Freigaben jetzt „ausgesetzt“ statt „beendet“.
+  Wer in der Klasse eingeschrieben ist, sieht das auf der Startseite mit den betroffenen Tagen und kann sie mit einem Klick selbst freigeben.
+- Liefert linuxmuster keine einzige Lehrkraft, gilt das als Störung: Der letzte Stand gilt weiter, keine Freigabe wird ausgesetzt.
+
 ## 1.0.0-rc6
 
 - **Freigaben enden mit dem Konto der Lehrkraft:** Ist es in linuxmuster gesperrt oder gelöscht, enden ihre Freigaben bei der nächsten

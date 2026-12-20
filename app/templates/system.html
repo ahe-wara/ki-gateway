@@ -13,7 +13,7 @@ Der letzte Stand gilt weiter, niemand wird deswegen gesperrt. Das Gateway versuc
 Das kann ein Fehler sein, deshalb {{ 'laufen ihre Freigaben noch weiter' if art == 'freigaben' else 'sind ihre Keys noch nicht gesperrt' }}. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
 <div class="feld"><label>Klassen und Azubis</label><span>{{ verz.alles or 'noch nie' }} <span class="hinweis">({{ verz.klassen }} Klassen; {{ verz.azubis }} Azubis aus laufenden Freigaben; jede Nacht)</span></span></div>
 <div class="feld"><label>Gesperrte Konten</label><span>{{ verz.konten or 'noch nie' }} <span class="hinweis">(stündlich)</span></span></div>
-{% if verz.lk_weg %}<div class="feld"><label>Vorzeitig beendete Freigaben</label><span>{{ verz.lk_weg|join(', ') }} <span class="hinweis">(Konto der Lehrkraft gesperrt oder gelöscht; die Tage sind für andere frei)</span></span></div>{% endif %}
+{% if verz.lk_weg %}<div class="feld"><label>Ausgesetzte Freigaben</label><span>{{ verz.lk_weg|join(', ') }} <span class="hinweis">(Konto der Lehrkraft gesperrt oder gelöscht; die Tage sind für andere frei, bis das Konto wieder freigegeben ist)</span></span></div>{% endif %}
 <form method="post" action="{{ url_for('abgleich') }}" class="zeile"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="zurueck" value="system">
 <button class="knopf hell klein">Jetzt aktualisieren</button>
 {% if verz.zurueck %}<button class="knopf klein" name="bestaetigt" value="1" onclick="return confirm('Keys und Freigaben der fehlenden Konten jetzt sperren?')">Fehlende Konten bestätigen</button>{% endif %}</form></div>

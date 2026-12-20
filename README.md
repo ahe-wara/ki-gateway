@@ -100,7 +100,7 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
 | Wann | Was |
 |---|---|
 | nachts ab 2 Uhr, Knopf „Jetzt aktualisieren“ | Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in laufenden Freigaben |
-| stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren, Freigaben dieser Lehrkräfte beenden |
+| stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren, Freigaben dieser Lehrkräfte aussetzen |
 | sofort | Azubis einer Klasse, die neu in einer Freigabe steckt |
 
 Tage, Budgets und Deckel steuert das Gateway jede Minute ohne linuxmuster. Namen und Klassen speichert das Gateway nur
@@ -112,10 +112,12 @@ Key und Zuordnung gelöscht.
   und wählt bei Bedarf die neue Klasse.
 - **linuxmuster nicht erreichbar oder Antwort leer:** Der letzte Stand gilt weiter, niemand wird gesperrt. Die Seite „System“
   zeigt die Störung, neuer Versuch alle 5 Minuten.
-- **Konto der Lehrkraft gesperrt oder gelöscht:** Ihre Freigaben enden bei der nächsten stündlichen Prüfung (sofort mit „Jetzt
-  aktualisieren“), die Tage sind für andere Lehrkräfte frei. „System“ nennt die beendeten Freigaben. Wird das Konto wieder
-  freigegeben, gelten die restlichen Tage wieder, soweit sie niemand übernommen hat.
-- **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren und Beenden warten, bis ein Admin sie unter „System“ bestätigt.
+- **Konto der Lehrkraft gesperrt oder gelöscht:** Ihre Freigaben sind ab der nächsten stündlichen Prüfung ausgesetzt (sofort mit
+  „Jetzt aktualisieren“), auch für den laufenden Tag. Die Tage sind für andere Lehrkräfte frei; wer in der Klasse eingeschrieben ist,
+  sieht das auf der Startseite. „System“ nennt die ausgesetzten Freigaben. Wird das Konto wieder freigegeben, gelten die restlichen
+  Tage wieder, soweit sie niemand übernommen hat. Keys und Buchungen bleiben erhalten. Hat die Lehrkraft am selben Tag ein Budget
+  erhöht, gilt das bis zum Tagesende weiter und steht in der Abrechnung bei ihr.
+- **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren und Aussetzen warten, bis ein Admin sie unter „System“ bestätigt.
 
 Laufende `p_ki_`-Projekte aus Versionen bis 1.0.0-rc3 laufen nach dem Update als Freigabe bis zu ihrem letzten Tag weiter.
 **Beim Update auf 1.0.0-rc5 bekommt jeder Azubi einmal einen neuen Key** (bisher einer je Freigabe), abzuholen unter „Mein KI-Zugang“. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` wertet das Gateway nicht mehr aus.

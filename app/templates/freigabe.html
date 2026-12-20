@@ -2,12 +2,13 @@
 <p><a href="{{ url_for('start') }}">← Meine Freigaben</a></p>
 <div class="karte"><h1>{{ f.titel }}</h1>
 Heute: {% if not kommend %}<span class="status aus">beendet</span>
+{% elif f.lk_weg %}<span class="status aus">ausgesetzt</span> <span class="hinweis">Ihr Konto war in linuxmuster gesperrt. Nach der nächsten stündlichen Prüfung gelten die Tage wieder, die noch niemand anderes freigegeben hat.</span>
 {% elif heute not in tage %}<span class="status aus">gesperrt</span> <span class="hinweis">nächster Termin {{ kommend[0].strftime('%d.%m.%Y') }}</span>
 {% elif heute in belegt and belegt[heute].voll %}<span class="status an">läuft über eine andere Freigabe</span>
 {% elif not bereit or (azubis and not keys_da) %}<span class="status aus">wird eingerichtet …</span>
 {% elif deckel and deckel.gesperrt %}<span class="status aus">gesperrt</span>{% else %}<span class="status an">freigegeben</span>{% endif %}
 <p class="hinweis">{{ f.klassen|join(', ') or 'Ohne Klasse' }} · {{ azubis|length }} Azubis · {{ budget|euro }} € pro Tag und Azubi · Kennung {{ i }}</p>
-{% if not bereit and kommend %}<p class="meldung">{% if fehler %}linuxmuster ist gerade nicht erreichbar. Die Azubis kommen dazu, sobald es wieder antwortet.{% else %}Die Azubis werden aus linuxmuster geladen. Bitte in einigen Sekunden neu laden.{% endif %}</p>{% endif %}
+{% if not bereit and kommend and not f.lk_weg %}<p class="meldung">{% if fehler %}linuxmuster ist gerade nicht erreichbar. Die Azubis kommen dazu, sobald es wieder antwortet.{% else %}Die Azubis werden aus linuxmuster geladen. Bitte in einigen Sekunden neu laden.{% endif %}</p>{% endif %}
 {% for k in weg %}<p class="meldung">Die Klasse <b>{{ k }}</b> gibt es in linuxmuster nicht mehr oder sie ist leer. Ihre bisherigen Azubis bleiben in dieser Freigabe.
 Neue kommen nur dazu, wenn Sie unten die neue Klasse wählen.</p>{% endfor %}
 {% if deckel %}<div class="deckel">

@@ -7,9 +7,12 @@ Pro Klasse und Tag gilt eine Freigabe: Wer zuerst freigibt, legt das Budget fest
 {% for p in laufend %}<tr><td><a href="{{ url_for('freigabe', i=p.id) }}">{{ p.titel }}</a></td>
 <td>{{ p.klassen|join(', ') or '–' }}{% if p.einzeln %} <span class="hinweis">+ {{ p.einzeln }} einzeln</span>{% endif %}</td><td>{{ p.azubis }}</td>
 <td>{% if p.kommend|length == 1 %}{{ p.kommend[0].strftime('%d.%m.%Y') }}{% else %}{{ p.kommend|length }} Tage bis {{ p.kommend[-1].strftime('%d.%m.%Y') }}{% endif %}</td>
-<td>{% if heute in p.kommend %}<span class="status an">Termin</span>{% else %}ab {{ p.kommend[0].strftime('%d.%m.') }}{% endif %}</td></tr>{% endfor %}</table>
+<td>{% if p.ausgesetzt %}<span class="status aus">ausgesetzt</span>{% elif heute in p.kommend %}<span class="status an">Termin</span>{% else %}ab {{ p.kommend[0].strftime('%d.%m.') }}{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p>Sie haben zurzeit keine laufende Freigabe.</p>{% endif %}</div>
 <div class="karte"><h2>Klassen heute</h2>
+{% for z in ausgesetzt %}<p class="meldung"><b>{{ z.klasse }}</b>: Die Freigabe von {{ z.lehrkraft }} ist ausgesetzt, die Keys der Klasse funktionieren an diesen Tagen nicht. Sie können sie selbst freigeben:
+{% for t in z.tage[:8] %}{{ t.strftime('%d.%m.') }}{{ ', ' if not loop.last }}{% endfor %}{% if z.tage|length > 8 %} und {{ z.tage|length - 8 }} weitere{% endif %}
+<a class="knopf klein" href="{{ url_for('freigabe_neu', klasse=z.klasse, tag=z.wahl) }}">Selbst freigeben</a></p>{% endfor %}
 {% if heute_frei %}<table class="liste"><tr><th>Klasse</th><th>Freigegeben von</th><th></th></tr>
 {% for z in heute_frei %}<tr><td>{{ z.klasse }}</td><td>{{ z.lehrkraft }} <span class="hinweis">({{ z.titel }})</span></td>
 <td style="text-align:right"><a class="knopf klein" href="{{ url_for('klasse', k=z.klasse) }}">Verbrauch und Budget</a></td></tr>{% endfor %}</table>

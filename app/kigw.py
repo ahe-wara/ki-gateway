@@ -170,7 +170,7 @@ def freigaben(web, alt=None):
     for i, f in web.get("freigaben", {}).items():
         erg[i] = {**erg.get(i, {}), **f}
     weg = set(web["lk_weg"] if "lk_weg" in web else lade_lk_weg())
-    for f in erg.values():                        # keine Lehrkraft mehr mit nutzbarem Konto: Freigabe endet
+    for f in erg.values():                        # keine Lehrkraft mehr mit nutzbarem Konto: Freigabe ist ausgesetzt
         f["lk_weg"] = bool(f.get("lehrkraefte")) and set(f["lehrkraefte"]) <= weg
     return erg
 
@@ -184,8 +184,9 @@ def lade_lk_weg():
         return []
 
 
-def freigabe_tage(web, i, f):
-    if f.get("beendet") or f.get("lk_weg"):
+def freigabe_tage(web, i, f, ausgesetzt=False):
+    """Tage, an denen die Freigabe gilt; ausgesetzt=True: auch die Tage einer ausgesetzten Freigabe."""
+    if f.get("beendet") or (f.get("lk_weg") and not ausgesetzt):
         return set()
     # übernommene Projekte: "tage" gilt, bis die Lehrkraft die Tage im Web zum ersten Mal ändert
     tage = f["tage"] if "tage" in f and not f.get("tage_im_web") else web.get("termine", {}).get(i, [])
@@ -209,6 +210,19 @@ def belegung(web, ab, alt=None):
                 if t not in erg.setdefault(k, {}) or erster.get(k, {}).get(t) == i:
                     erg[k][t] = i
     return {k: v for k, v in erg.items() if v}
+
+
+def ausgesetzte(web, ab):
+    """Tage ab `ab`, die durch ausgesetzte Freigaben wegfallen und die noch niemand übernommen hat:
+    [{"klasse", "lehrkraft", "tage": [date]}]."""
+    bel, erg = belegung(web, ab), {}
+    for i, f in freigaben(web).items():
+        tage = {t for t in freigabe_tage(web, i, f, ausgesetzt=True) if t >= ab} if f["lk_weg"] else set()
+        for k in f.get("klassen", []):
+            frei = {t for t in tage if t.isoformat() not in bel.get(k, {})}
+            if frei:
+                erg.setdefault((k, f.get("lehrkraft") or "–"), set()).update(frei)
+    return [{"klasse": k, "lehrkraft": n, "tage": sorted(t)} for (k, n), t in sorted(erg.items())]
 
 
 def belegt_von(bel, fg, klassen, tag, ausser=None):

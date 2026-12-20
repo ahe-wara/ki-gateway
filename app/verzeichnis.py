@@ -2,11 +2,11 @@
 
   nachts / Knopf „Jetzt aktualisieren“   Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in Freigaben
   stündlich                              gesperrte und gelöschte Konten (Azubis in Freigaben, Lehrkräfte);
-                                         Freigaben gesperrter oder gelöschter Lehrkräfte enden damit
+                                         Freigaben gesperrter oder gelöschter Lehrkräfte sind damit ausgesetzt
   sofort                                 Azubis einer Klasse, die neu in einer Freigabe steckt
 
 Gespeichert werden nur Azubis laufender Freigaben. Regeln, damit ein Fehler in linuxmuster niemanden aussperrt:
-  - nicht erreichbar, Suchfehler oder keine einzige Klasse: nichts ändern, letzter Stand gilt, Meldung unter „System“
+  - nicht erreichbar, Suchfehler, keine einzige Klasse oder Lehrkraft: nichts ändern, letzter Stand gilt, Meldung unter „System“
   - verschwinden auf einmal viele Konten (mehr als 5 und mehr als 20 %): zurückstellen, bis ein Admin bestätigt
   - wer die Klasse wechselt, verlässt die Freigabe; ist eine ganze Klasse leer, gelöscht oder umbenannt,
     bleiben ihre bisherigen Azubis in der Freigabe
@@ -226,14 +226,17 @@ def abgleichen(conn, S, V, web, laufend, was, alt, log=print):
 
 
 def freigaben_lehrkraefte(conn, basedn, V, freigaben, bestaetigt, t, log):
-    """Lehrkräfte laufender Freigaben, deren Konto gesperrt oder gelöscht ist: Ihre Freigaben enden sofort, die Tage
-    sind für andere frei. Wird das Konto wieder freigegeben, gelten die restlichen Tage wieder, soweit noch frei."""
+    """Lehrkräfte laufender Freigaben, deren Konto gesperrt oder gelöscht ist: Ihre Freigaben sind ausgesetzt, die Tage
+    für andere frei. Wird das Konto wieder freigegeben, gelten die restlichen Tage wieder, soweit noch frei.
+    Es zählt nur das Konto, nicht die Rolle; Freigaben ohne eingetragene Lehrkraft laufen immer weiter."""
     sams, bisher = sorted({s for f in freigaben.values() for s in f.get("lehrkraefte", [])}), set(V["lk_weg"])
     ok = {}
     for i in range(0, len(sams), 100):
         oder = "".join(f"(sAMAccountName={esc(s)})" for s in sams[i:i + 100])
         for e in suche(conn, basedn, f"(&(objectClass=user)(|{oder}))", PERSON):
             ok[str(e.sAMAccountName).lower()] = konto_ok(e)
+    if sams and not ok and not suche(conn, basedn, "(&(objectClass=user)(sophomorixRole=teacher))", ["sAMAccountName"]):
+        raise kigw.Fehler("linuxmuster liefert keine einzige Lehrkraft.")
     weg = {s for s in sams if not ok.get(s.lower())}
     fehlend = {s for s in weg - bisher if s.lower() not in ok}
     V["zurueckgestellt"].pop("freigaben", None)
@@ -244,7 +247,7 @@ def freigaben_lehrkraefte(conn, basedn, V, freigaben, bestaetigt, t, log):
     for i, f in sorted(freigaben.items()):
         lk = set(f.get("lehrkraefte", []))
         if lk and lk <= weg and not lk <= bisher:
-            log(f"  Freigabe {i} beendet: Konto der Lehrkraft gesperrt oder gelöscht")
+            log(f"  Freigabe {i} ausgesetzt: Konto der Lehrkraft gesperrt oder gelöscht")
         elif lk and lk <= bisher and not lk <= weg:
             log(f"  Freigabe {i} läuft wieder: Konto der Lehrkraft ist wieder frei")
     return sorted(weg)

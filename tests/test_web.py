@@ -735,7 +735,7 @@ def test_tage_einer_gesperrten_lehrkraft_sind_frei(client, klasse_heute):
     V = json.load(open(kigw.VERZEICHNIS))
     kigw.json_schreiben(kigw.VERZEICHNIS, {**V, "lk_weg": ["tlehrer"]})
     anmelden(client, "admin1")
-    assert "Vorzeitig beendete Freigaben" in client.get("/system").text and "KI bei tlehrer" in client.get("/system").text
+    assert "Ausgesetzte Freigaben" in client.get("/system").text and "KI bei tlehrer" in client.get("/system").text
     client.get("/logout")
     anmelden(client, "mueller")
     assert "nicht freigegeben" in client.get("/klasse/fi23a").text
@@ -744,6 +744,40 @@ def test_tage_einer_gesperrten_lehrkraft_sind_frei(client, klasse_heute):
     assert d["klassentage"]["fi23a"][tag(0)] == "f-mu" and "lk_weg" not in json.dumps(d)
     kigw.json_schreiben(kigw.VERZEICHNIS, V)                  # Konto wieder frei: der vergebene Tag bleibt vergeben
     assert kigw.belegung(webdaten(), dt.date.today())["fi23a"] == {tag(0): "f-mu", tag(1): "f-tl", tag(5): "f-mu"}
+
+
+def test_startseite_meldet_ausgesetzte_freigabe(client, klasse_heute):
+    V = json.load(open(kigw.VERZEICHNIS))
+    V["klassen"]["fi23a"]["lehrkraefte"] = ["mueller"]
+    kigw.json_schreiben(kigw.VERZEICHNIS, V)
+    anmelden(client, "mueller")
+    assert "ausgesetzt" not in client.get("/").text
+    kigw.json_schreiben(kigw.VERZEICHNIS, {**V, "lk_weg": ["tlehrer"]})
+    t = client.get("/").text
+    link = f"/freigabe/neu?klasse=fi23a&amp;tag={tag(0)}&amp;tag={tag(1)}"
+    assert "Die Freigabe von Theo Lehrer ist ausgesetzt" in t and link in t
+    t = client.get(link.replace("&amp;", "&") + "&klasse=erfunden").text
+    assert t.count(" checked") == 8 and "erfunden" not in t                               # Klasse, 2 Tage, Mo bis Fr
+    client.post("/freigabe/neu", data={"csrf": csrf(client), "titel": "Vertretung", "klasse": "fi23a", "budget": "1", "tag": tag(0)})
+    t = client.get("/").text
+    assert f"tag={tag(0)}" not in t and f"tag={tag(1)}" in t                              # übernommener Tag fällt weg
+    kigw.json_schreiben(kigw.VERZEICHNIS, {**V, "lk_weg": ["tlehrer"], "klassen": {**V["klassen"], "fi23a": {"lehrkraefte": []}}})
+    assert "Theo Lehrer ist ausgesetzt" not in client.get("/").text                       # nur für Lehrkräfte der Klasse
+
+
+def test_eigene_ausgesetzte_freigabe_ist_nicht_beendet(client, klasse_heute):
+    kigw.json_schreiben(kigw.VERZEICHNIS, {**json.load(open(kigw.VERZEICHNIS)), "lk_weg": ["tlehrer"]})
+    anmelden(client, "tlehrer")                               # Konto wieder frei, stündliche Prüfung steht noch aus
+    t = client.get("/").text
+    assert "ausgesetzt</span>" in t and "<h2>Beendet</h2>" not in t
+    assert "Ihr Konto war in linuxmuster gesperrt" in client.get("/freigabe/f-tl").text
+
+
+def test_freigabe_nur_mit_lehrkraft_rolle(client):
+    anmelden(client, "admin1")
+    assert client.get("/freigabe/neu").status_code == 403
+    r = client.post("/freigabe/neu", data={"csrf": csrf(client), "titel": "x", "klasse": "fi23a", "budget": "1", "tag": tag(1)})
+    assert r.status_code == 403 and set(webdaten()["freigaben"]) == {"f-tl", "f-mu"}
 
 
 def test_klassenseite_nur_fuer_lehrkraefte(client, klasse_heute):

@@ -675,7 +675,7 @@ def verzeichnis_stand():
     return {"alles": z("klassen_zeit"), "konten": z("konten_zeit"), "fehler": V["fehler"], "klassen": len(V["klassen"]),
             "azubis": len(V["azubis"]), "zurueck": V["zurueckgestellt"],
             "lk_weg": sorted(f.get("titel") or i for i, f in kigw.freigaben(web).items() if f["lk_weg"] and any(
-                t >= dt.date.today() for t in kigw.freigabe_tage(web, i, {**f, "lk_weg": False})))}
+                t >= dt.date.today() for t in kigw.freigabe_tage(web, i, f, ausgesetzt=True)))}
 
 
 @app.route("/system")
@@ -838,9 +838,10 @@ def start():
     heute, web, V = dt.date.today(), lade_web(), verzeichnis.laden()
     laufend, beendet = [], []
     for i, f in meine_freigaben().items():
-        tage = sorted(kigw.freigabe_tage(web, i, f))
+        tage = sorted(kigw.freigabe_tage(web, i, f, ausgesetzt=True))
         kommend = [t for t in tage if t >= heute]
-        z = {"id": i, "titel": f.get("titel") or i, "klassen": f.get("klassen", []), "einzeln": len(f.get("dazu", [])),
+        z = {"ausgesetzt": f["lk_weg"],
+             "id": i, "titel": f.get("titel") or i, "klassen": f.get("klassen", []), "einzeln": len(f.get("dazu", [])),
              "kommend": kommend, "letzter": tage[-1] if tage else None,
              "azubis": len(verzeichnis.mitglieder(V, f)) if kommend else 0}
         (laufend if kommend else beendet).append(z)
@@ -848,7 +849,10 @@ def start():
     heute_frei = [{"klasse": k, "lehrkraft": fg[t[tag]].get("lehrkraft") or "–", "titel": fg[t[tag]].get("titel") or t[tag]}
                   for k, t in sorted(kigw.belegung(web, heute).items())
                   if tag in t and session["user"] in V["klassen"].get(k, {}).get("lehrkraefte", [])]
-    return render_template("liste.html", heute_frei=heute_frei, alle_klassen=sorted(V["klassen"]), heute=heute,
+    bald = [t for mo in kalender(heute) for w in mo["wochen"] for t in w if t.month == mo["monat"]]
+    ausgesetzt = [{**z, "wahl": [t.isoformat() for t in z["tage"] if t in bald]} for z in kigw.ausgesetzte(web, heute)
+                  if session["user"] in V["klassen"].get(z["klasse"], {}).get("lehrkraefte", [])]
+    return render_template("liste.html", heute_frei=heute_frei, ausgesetzt=ausgesetzt, alle_klassen=sorted(V["klassen"]), heute=heute,
                            laufend=sorted(laufend, key=lambda z: (z["kommend"][0], z["titel"])),
                            beendet=sorted(beendet, key=lambda z: (z["letzter"] or dt.date.min, z["id"]), reverse=True))
 
@@ -922,7 +926,7 @@ def freigabe_angaben(f, vorher=()):
 @app.route("/freigabe/neu", methods=["GET", "POST"])
 def freigabe_neu():
     nur_lehrkraft()
-    heute, f = dt.date.today(), request.form
+    heute, f = dt.date.today(), request.form if request.method == "POST" else request.args   # Link von der Startseite
     if request.method == "POST":
         try:
             neu = freigabe_angaben(f)
@@ -956,7 +960,8 @@ def freigabe_neu():
             flash(f"Nicht gespeichert: {e if isinstance(e, kigw.Fehler) else 'Datum nicht verstanden.'}")
     return render_template("freigabe_neu.html", heute=heute, monate=kalender(heute), wochentage=WOCHENTAGE, f=f,
                            gewaehlt=set(f.getlist("tag")), wt=f.getlist("wt") or list("01234"),
-                           klassen=klassenauswahl(f.getlist("klasse")), belegt=belegt_fuer_kalender(),
+                           klassen=klassenauswahl(set(f.getlist("klasse")) & set(verzeichnis.laden()["klassen"])),
+                           belegt=belegt_fuer_kalender(),
                            A=kigw.lade_settings()["azubis"])
 
 
@@ -1007,7 +1012,7 @@ def freigabe_seite(i, treffer=None, gesucht=""):
     f = freigabe_pruefen(i)
     A = kigw.lade_settings()["azubis"]
     heute, web, V = dt.date.today(), lade_web(), verzeichnis.laden()
-    tage = kigw.freigabe_tage(web, i, f)
+    tage = kigw.freigabe_tage(web, i, f, ausgesetzt=True)
     kommend = sorted(t for t in tage if t >= heute)
     dabei = verzeichnis.mitglieder(V, f) if kommend else {}
     azubis = azubi_zeilen(dabei, web, V)
@@ -1144,7 +1149,7 @@ def termine(i):
 
     def aendern(d):
         f_alt = kigw.freigaben(d)[i]
-        tage = {t.isoformat() for t in kigw.freigabe_tage(d, i, {**f_alt, "beendet": False, "lk_weg": False})}
+        tage = {t.isoformat() for t in kigw.freigabe_tage(d, i, {**f_alt, "beendet": False}, ausgesetzt=True)}
         if aktion == "tag":
             t = dt.date.fromisoformat(f["tag"])
             if not 0 <= (t - heute).days <= 366:

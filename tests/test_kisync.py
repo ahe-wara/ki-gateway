@@ -487,6 +487,56 @@ def test_freigabe_endet_mit_dem_konto_der_lehrkraft(lauf, projekt, ldap, heute, 
     assert len(lauf(heute).pfade("/key/unblock")) == 2 and verz()["lk_weg"] == []
 
 
+def test_vertretung_behaelt_den_tag_und_erhoehung_bleibt(lauf, projekt, ldap, heute):
+    ldap.person("mueller", rolle="teacher")
+    webdaten(erhoeht={heute.isoformat(): {"anna": [{"von": "tlehrer", "name": "Vor Tlehrer", "um": 0.5}]}})
+    lauf(heute)
+    ldap.benutzer["tlehrer"]["status"] = "L"
+    lauf.spaeter(1)
+    lauf(heute)
+    freigabe("f-mu", [heute], ["fi23a"], lehrkraefte=["mueller"], lehrkraft="Vor Mueller", budget=1, angelegt=heute.isoformat())
+    webdaten(klassentage={"fi23a": {heute.isoformat(): "f-mu"}})
+    api = lauf(heute)
+    assert len(api.pfade("/key/unblock")) == 2 and api.pfade("/key/generate") == []       # gleiche Keys
+    assert {b["key"]: b["max_budget"] for b in api.pfade("/key/update")} == {tok("anna")["key"]: 1.5, tok("ben")["key"]: 1.0}
+    ldap.benutzer["tlehrer"]["status"] = "U"                  # entsperrt: heute bleibt bei der Vertretung, morgen gilt wieder
+    lauf.spaeter(1)
+    assert lauf(heute).aufrufe == [] and keys()["anna"]["heute"]["freigabe"] == "f-mu"
+    lauf(heute + dt.timedelta(days=1))
+    assert keys()["anna"]["heute"]["freigabe"] == "f-test"
+
+
+def test_ausgesetzte_freigabe_bleibt_gespeichert(lauf, projekt, ldap, heute):
+    lauf(heute)
+    vorher = json.load(open(kigw.WEBDATA))
+    ldap.benutzer["tlehrer"]["status"] = "L"
+    for _ in range(20):                                       # auch über die nächtliche Prüfung hinweg
+        lauf.spaeter(1)
+        lauf(heute)
+    web = json.load(open(kigw.WEBDATA))
+    assert (web["freigaben"], web["termine"]) == (vorher["freigaben"], vorher["termine"]) and set(keys()) == {"anna", "ben"}
+    ldap.benutzer["tlehrer"]["status"] = "U"
+    lauf.spaeter(1)
+    assert len(lauf(heute).pfade("/key/unblock")) == 2
+
+
+def test_konto_ohne_lehrkraft_rolle_setzt_nicht_aus(lauf, personen, ldap, heute):
+    ldap.person("global-admin", rolle="globaladministrator")
+    freigabe("f-ad", [heute], ["fi23a"], lehrkraefte=["global-admin"])
+    freigabe("f-ohne", [heute], ["fi23b"], lehrkraefte=[])
+    lauf(heute)
+    lauf.spaeter(1)
+    assert lauf(heute).aufrufe == [] and verz()["lk_weg"] == [] and not any(a["gesperrt"] for a in keys().values())
+
+
+def test_leere_antwort_setzt_nichts_aus(lauf, projekt, ldap, heute):
+    lauf(heute)
+    for s in ("tlehrer", "anna", "ben"):                      # Klassen kommen noch, aber keine einzige Lehrkraft
+        del ldap.benutzer[s]
+    lauf.spaeter(1)
+    assert lauf(heute).aufrufe == [] and verz()["lk_weg"] == [] and "keine einzige Lehrkraft" in verz()["fehler"]["text"]
+
+
 def test_projekt_mit_zweiter_lehrkraft_laeuft_weiter(lauf, projekt, ldap, heute):
     ldap.person("mueller", rolle="teacher")
     freigabe(projekt, [heute], ["fi23a"], lehrkraefte=["tlehrer", "mueller"])
