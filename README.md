@@ -129,7 +129,7 @@ API für Azubis: `https://<hostname>/v1`, Modell `schul-modell`, Key aus „Mein
 **System** → „Online aktualisieren“ mit der Versionsnummer (holt das Image von ghcr.io) oder „Paket installieren“ mit
 `ki-gateway-<version>.tar.gz` von der Release-Seite (enthält das Image, geht auch ohne Zugriff auf ghcr.io).
 Vorher sichert das Gateway automatisch (Datenbank-Dump, Einstellungen, Zustand, Geheimnisse). Meldet die neue Version
-sich nicht, laufen sofort wieder die vorigen Images. Online-Updates gehen erst, wenn das Repository öffentlich ist.
+sich nicht, laufen sofort wieder die vorigen Images.
 
 **System** → „Sicherung jetzt erstellen“ und Download. Die letzten 10 Sicherungen bleiben auf dem Gateway.
 Sicherungen enthalten alle Keys und Geheimnisse: vertraulich aufbewahren.
@@ -141,7 +141,7 @@ Die Versionen von LiteLLM, PostgreSQL und Caddy sind in `docker-compose.yml` fes
 Tests (Entwicklung): `docker build --target test .` baut das Image und lässt die Unit-Tests darin laufen (so auch auf GitHub
 bei jedem Push). Die Tests bilden linuxmuster und LiteLLM nach. Die Skripte in `vm-tests/` prüfen ein echtes Gateway auf einer Test-VM.
 
-Herkunft prüfen (sobald das Repo öffentlich ist): `gh attestation verify ki-gateway-X.Y.Z.tar.gz --repo ahe-wara/ki-gateway`
+Herkunft prüfen (ab der Version nach 1.0.0-rc7): `gh attestation verify ki-gateway-X.Y.Z.tar.gz --repo ahe-wara/ki-gateway`
 bzw. `gh attestation verify oci://ghcr.io/ahe-wara/ki-gateway:X.Y.Z --repo ahe-wara/ki-gateway`.
 
 **Woher man von Updates erfährt:** Die Seite **System** zeigt neue Versionen an; schließt eine Version Sicherheitslücken,
@@ -191,7 +191,7 @@ Versionen: `0.x` Vorabversionen, ab `1.0.0` stabil; Vorabstände wie `1.0.0-rc1`
 
 ## Offen für den Echtbetrieb
 
-- Update-Pakete sind nicht signiert (nur Prüfsumme, Herkunftsnachweis ab öffentlichem Repo): nur Pakete von der Release-Seite
+- Update-Pakete sind nicht signiert (nur Prüfsumme und Herkunftsnachweis von GitHub, den das Gateway nicht selbst prüft): nur Pakete von der Release-Seite
   hochladen. Wer Admin im Gateway ist, kann über ein Update beliebigen Code mit Docker-Rechten ausführen: Admin-Gruppe klein halten.
 - Logo: Die Adresse unter „Rollen“ lädt der Browser direkt; am besten ein Logo von der eigenen Schul-Webseite.
 - Löschfrist für Einzelbuchungen mit dem Datenschutzbeauftragten festlegen und unter „Budgets und Deckel → Datenschutz“ eintragen
