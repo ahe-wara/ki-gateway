@@ -46,7 +46,6 @@ jobs:
           DIGEST=$(docker image inspect "$IMAGE:$V" --format '{{ index .RepoDigests 0 }}' | cut -d@ -f2)
           echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
           printf '\nImage: `%s:%s@%s`\n' "$IMAGE" "$V" "$DIGEST" >> notes.md
-          docker logout ghcr.io
       - name: Paket bauen (mit Image, für Installation ohne ghcr.io)
         run: mkdir -p dist && bash make-release.sh dist
       - name: Herkunftsnachweis Paket (nur bei öffentlichem Repo verfügbar)
@@ -61,6 +60,9 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
+      - name: Von ghcr.io abmelden (erst jetzt, der Herkunftsnachweis wird neben dem Image abgelegt)
+        if: always()
+        run: docker logout ghcr.io
       - name: Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}
