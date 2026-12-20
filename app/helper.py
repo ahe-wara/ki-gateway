@@ -528,6 +528,8 @@ def restore(datei):
             t.extractall(tmp, filter="data")
         log("Web und kisync anhalten")
         run(COMPOSE + ["stop", "web", "kisync", "abholung"], timeout=300)
+        if os.path.exists(kigw.ANMELDUNGEN):      # alle neu anmelden: der alte Stand kennt beendete Anmeldungen nicht
+            os.unlink(kigw.ANMELDUNGEN)
         for pfad in (kigw.SETTINGS, kigw.WEBDATA, f"{LITELLM_DIR}/config.yaml"):
             q = tmp + "/dateien" + pfad
             if os.path.exists(q):

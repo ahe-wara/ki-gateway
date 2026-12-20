@@ -100,7 +100,7 @@ Alle Formulare gibt es später unter **Einstellungen** (nur Admins).
 | Wann | Was |
 |---|---|
 | nachts ab 2 Uhr, Knopf „Jetzt aktualisieren“ | Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in laufenden Freigaben |
-| stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren, Freigaben dieser Lehrkräfte aussetzen |
+| stündlich | gesperrte und gelöschte Konten: Keys von Azubis und Lehrkräften sperren, Freigaben dieser Lehrkräfte aussetzen, laufende Anmeldungen im Gateway beenden |
 | sofort | Azubis einer Klasse, die neu in einer Freigabe steckt |
 
 Tage, Budgets und Deckel steuert das Gateway jede Minute ohne linuxmuster. Namen und Klassen speichert das Gateway nur
@@ -117,7 +117,20 @@ Key und Zuordnung gelöscht.
   sieht das auf der Startseite. „System“ nennt die ausgesetzten Freigaben. Wird das Konto wieder freigegeben, gelten die restlichen
   Tage wieder, soweit sie niemand übernommen hat. Keys und Buchungen bleiben erhalten. Hat die Lehrkraft am selben Tag ein Budget
   erhöht, gilt das bis zum Tagesende weiter und steht in der Abrechnung bei ihr.
-- **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren und Aussetzen warten, bis ein Admin sie unter „System“ bestätigt.
+- **Viele Konten fehlen auf einmal** (mehr als 5 und mehr als 20 %): Sperren, Aussetzen und Abmelden warten, bis ein Admin sie unter „System“ bestätigt.
+
+### Anmeldungen
+
+Eine Anmeldung endet nach 8 Stunden ohne Klick, spätestens nach 12 Stunden. Außerdem:
+
+- **Konto gesperrt oder gelöscht:** mit der stündlichen Prüfung, sofort mit „Jetzt aktualisieren“. Nach dem Entsperren neu anmelden.
+- **Rolle entzogen:** Änderungen an den Benutzern unter „Rollen“ gelten sofort. Wer eine dort eingetragene Gruppe in linuxmuster verlässt,
+  wird mit der stündlichen Prüfung abgemeldet. Nach der Aufnahme in eine Gruppe einmal neu anmelden.
+- **linuxmuster gestört:** Niemand wird abgemeldet.
+- **Alle Admin-Konten gesperrt:** auf dem Gateway `sudo ki-gateway neuer-code`, dann `https://<hostname>/setup` (Notfallzugang).
+
+Gespeichert werden je Anmeldung nur Kennung, Anmeldename, Rolle, Gruppe und Beginn, höchstens 12 Stunden lang
+(abgelaufene Einträge verschwinden mit der nächsten An- oder Abmeldung).
 
 Laufende `p_ki_`-Projekte aus Versionen bis 1.0.0-rc3 laufen nach dem Update als Freigabe bis zu ihrem letzten Tag weiter.
 **Beim Update auf 1.0.0-rc5 bekommt jeder Azubi einmal einen neuen Key** (bisher einer je Freigabe), abzuholen unter „Mein KI-Zugang“. Neue `p_ki_`-Projekte und die Terminliste `KI-Termine.csv` wertet das Gateway nicht mehr aus.

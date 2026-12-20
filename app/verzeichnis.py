@@ -2,7 +2,8 @@
 
   nachts / Knopf „Jetzt aktualisieren“   Klassennamen mit eingeschriebenen Lehrkräften, Azubis der Klassen in Freigaben
   stündlich                              gesperrte und gelöschte Konten (Azubis in Freigaben, Lehrkräfte);
-                                         Freigaben gesperrter oder gelöschter Lehrkräfte sind damit ausgesetzt
+                                         Freigaben gesperrter oder gelöschter Lehrkräfte sind damit ausgesetzt;
+                                         offene Anmeldungen enden mit dem Konto oder der Rolle
   sofort                                 Azubis einer Klasse, die neu in einer Freigabe steckt
 
 Gespeichert werden nur Azubis laufender Freigaben. Regeln, damit ein Fehler in linuxmuster niemanden aussperrt:
@@ -23,7 +24,8 @@ NACHTS = 2                         # Stunde des nächtlichen Abgleichs
 KONTEN_TAKT = 3600                 # Sekunden zwischen zwei Kontenprüfungen
 PAUSE = 300                        # nach einem Fehler: Sekunden bis zum nächsten Versuch
 GESPERRT = ("D", "L", "F", "R", "K")   # sophomorixStatus: deaktiviert, gesperrt, eingefroren, zum Löschen vorgemerkt
-PERSON = ["sAMAccountName", "givenName", "sn", "sophomorixAdminClass", "sophomorixStatus", "userAccountControl"]
+PERSON = ["sAMAccountName", "givenName", "sn", "sophomorixAdminClass", "sophomorixStatus", "userAccountControl",
+          "sophomorixRole"]
 
 
 def jetzt():
@@ -36,7 +38,7 @@ def laden():
         with open(kigw.VERZEICHNIS) as f:
             V = json.load(f)
     for k, leer in (("klassen", {}), ("azubis", {}), ("geladen", []), ("lehrkraefte", None), ("fehler", None),
-                    ("zurueckgestellt", {}), ("anforderung", ""), ("lk_weg", [])):
+                    ("zurueckgestellt", {}), ("anforderung", ""), ("lk_weg", []), ("beendet", [])):
         V.setdefault(k, leer)
     return V
 
@@ -62,6 +64,22 @@ def konto_ok(e):
 
 def person(e):
     return {"name": f"{e.sn}, {e.givenName}", "klasse": str(e.sophomorixAdminClass), "ok": konto_ok(e)}
+
+
+def konten(conn, basedn, sams, zusatz=""):
+    """Konten beliebiger Rolle: {name in Kleinschrift: Eintrag}. zusatz: weiterer Filter."""
+    erg, sams = {}, sorted(sams)
+    for i in range(0, len(sams), 100):
+        oder = "".join(f"(sAMAccountName={esc(s)})" for s in sams[i:i + 100])
+        for e in suche(conn, basedn, f"(&(objectClass=user)(|{oder}){zusatz})", PERSON):
+            erg[str(e.sAMAccountName).lower()] = e
+    return erg
+
+
+def probe_lehrkraefte(conn, basedn):
+    """Kein einziges gesuchtes Konto gefunden: Gibt es überhaupt Lehrkräfte? Sonst ist die Antwort unglaubwürdig."""
+    if not suche(conn, basedn, "(&(objectClass=user)(sophomorixRole=teacher))", ["sAMAccountName"]):
+        raise kigw.Fehler("linuxmuster liefert keine einzige Lehrkraft.")
 
 
 def azubis_nach_namen(conn, basedn, sams):
@@ -216,6 +234,7 @@ def abgleichen(conn, S, V, web, laufend, was, alt, log=print):
 
     if alles or "konten" in was:
         lehrkraefte(conn, S, V, bestaetigt, t, log)
+        anmeldungen_pruefen(conn, S, V, bestaetigt, t, log)
         V["konten_zeit"] = t
     if alles:
         V["anforderung"] = anforderung
@@ -230,13 +249,9 @@ def freigaben_lehrkraefte(conn, basedn, V, freigaben, bestaetigt, t, log):
     für andere frei. Wird das Konto wieder freigegeben, gelten die restlichen Tage wieder, soweit noch frei.
     Es zählt nur das Konto, nicht die Rolle; Freigaben ohne eingetragene Lehrkraft laufen immer weiter."""
     sams, bisher = sorted({s for f in freigaben.values() for s in f.get("lehrkraefte", [])}), set(V["lk_weg"])
-    ok = {}
-    for i in range(0, len(sams), 100):
-        oder = "".join(f"(sAMAccountName={esc(s)})" for s in sams[i:i + 100])
-        for e in suche(conn, basedn, f"(&(objectClass=user)(|{oder}))", PERSON):
-            ok[str(e.sAMAccountName).lower()] = konto_ok(e)
-    if sams and not ok and not suche(conn, basedn, "(&(objectClass=user)(sophomorixRole=teacher))", ["sAMAccountName"]):
-        raise kigw.Fehler("linuxmuster liefert keine einzige Lehrkraft.")
+    ok = {s: konto_ok(e) for s, e in konten(conn, basedn, sams).items()}
+    if sams and not ok:
+        probe_lehrkraefte(conn, basedn)
     weg = {s for s in sams if not ok.get(s.lower())}
     fehlend = {s for s in weg - bisher if s.lower() not in ok}
     V["zurueckgestellt"].pop("freigaben", None)
@@ -275,6 +290,41 @@ def lehrkraefte(conn, S, V, bestaetigt, t, log):
             neu |= fehlend
         V["lehrkraefte"] = sorted(neu)
     V["lk_filter"] = [an, gruppe]
+
+
+def anmeldungen_pruefen(conn, S, V, bestaetigt, t, log):
+    """Offene Anmeldungen im Web beenden, deren Konto gesperrt oder gelöscht ist oder die ihre Rolle verloren haben.
+    Beendet wird die einzelne Anmeldung: Sie bleibt beendet, auch wenn das Konto wieder frei ist. Der Notfallzugang
+    (Einrichtungscode) hat kein Konto in linuxmuster und wird nicht geprüft."""
+    offen = {}
+    if os.path.exists(kigw.ANMELDUNGEN):
+        with open(kigw.ANMELDUNGEN) as f:
+            offen = json.load(f)
+    V["beendet"] = [k for k in V["beendet"] if k in offen]
+    V["zurueckgestellt"].pop("anmeldungen", None)
+    offen = {k: a for k, a in offen.items() if a["rolle"] != kigw.NOTFALL and k not in V["beendet"]}
+    sams, basedn = {a["user"] for a in offen.values()}, S["ldap"]["basedn"]
+    if not sams:
+        return
+    da = konten(conn, basedn, sams)
+    if not da:
+        probe_lehrkraefte(conn, basedn)
+    drin = {}
+    for g in {S["rollen"]["admin_gruppe"], S["rollen"]["abrechnung_gruppe"]} - {""}:
+        wer = {a["user"] for a in offen.values() if g in a["gruppen"]}
+        dn = suche(conn, basedn, f"(&(objectClass=group)(cn={esc(g)}))", ["cn"]) if wer else []
+        drin[g] = konten(conn, basedn, wer, f"(memberOf:1.2.840.113556.1.4.1941:={esc(dn[0].entry_dn)})") if dn else {}
+    gesperrt = {k for k, a in offen.items() if a["user"] in da and not konto_ok(da[a["user"]])}
+    fehlend = {k for k, a in offen.items() if a["user"] not in da or str(da[a["user"]].sophomorixRole) != a["rolle"]
+               or any(g in drin and a["user"] not in drin[g] for g in a["gruppen"])} - gesperrt
+    wer = {offen[k]["user"] for k in fehlend}
+    if viele(wer, sams) and not bestaetigt:
+        V["zurueckgestellt"]["anmeldungen"] = {"anzahl": len(wer), "von": len(sams), "zeit": t}
+        log(f"  {len(wer)} von {len(sams)} angemeldeten Konten fehlen auf einmal - zurückgestellt, siehe „System“")
+        fehlend = set()
+    if gesperrt | fehlend:
+        log(f"  {len(gesperrt | fehlend)} Anmeldungen beendet (Konto gesperrt, gelöscht oder Rolle entzogen)")
+    V["beendet"] = sorted(set(V["beendet"]) | gesperrt | fehlend)
 
 
 def projekte_pruefen(conn, basedn, V, alt, log):

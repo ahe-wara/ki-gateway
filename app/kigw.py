@@ -22,6 +22,7 @@ import time
 BASIS = "/var/lib/ki-gateway"
 WEBDIR = f"{BASIS}/web"                  # gehört kiweb: alles, was die Web-Oberfläche schreibt
 SETTINGS = f"{WEBDIR}/settings.json"
+ANMELDUNGEN = f"{WEBDIR}/anmeldungen.json"   # offene Anmeldungen: Kennung, Benutzer, Beginn, Rolle (höchstens 12 Stunden)
 WEBDATA = f"{WEBDIR}/web.json"           # Termine und Budget-Erhöhungen (Seite „KI-Zugang“)
 STATEDIR = f"{BASIS}/state"              # von kisync geschrieben
 STATE = f"{STATEDIR}/state.json"          # Gruppen bis 1.0.0-rc4 (Keys je Freigabe), nur noch für die Abrechnung
@@ -43,6 +44,7 @@ ARCHIVDIR = f"{BASIS}/archiv"            # Monatssummen der Abrechnung (root, f�
 ARCHIV = f"{ARCHIVDIR}/abrechnung.json"
 PUBLIC = f"{BASIS}/public"               # CA-Zertifikat zum Herunterladen
 SETUPCODE = f"{WEBDIR}/setup-code.sha256"
+NOTFALL = "notfall"                      # Rolle einer Anmeldung mit dem Einrichtungscode
 SECRETS = "/etc/ki-gateway/secrets"      # je Dienst ein Ordner, Dateien 600
 KEYDIR = "/srv/kisync/keys"              # Zugangsdateien zum Abholen durch den Schulserver
 TERMINEDIR = "/srv/kisync/termine"       # KI-Termine.csv vom Schulserver

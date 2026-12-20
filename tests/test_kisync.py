@@ -373,6 +373,31 @@ def test_gesperrtes_oder_geloeschtes_konto(lauf, projekt, ldap, heute, aenderung
     assert len(lauf(heute).pfade("/key/unblock")) == 1
 
 
+def test_anmeldungen_enden_mit_der_stuendlichen_pruefung(lauf, projekt, ldap, heute):
+    """Im echten Lauf: gesperrt → beendet (auch nach dem Entsperren), bei Störung nicht, Notfallzugang nie."""
+    a = lambda user, rolle: {"user": user, "rolle": rolle, "gruppen": [], "seit": 0}
+    kigw.json_schreiben(kigw.ANMELDUNGEN, {"s1": a("ben", "student"), "s2": a("anna", "student"),
+                                           "s3": a("einrichtung", kigw.NOTFALL)})
+    lauf(heute)
+    ldap.benutzer["ben"]["uac"] = 514
+    ldap.kaputt = "leer"
+    lauf.spaeter(1)
+    lauf(heute)
+    assert verz()["beendet"] == []
+    ldap.kaputt = None
+    lauf.spaeter(1)
+    lauf(heute)
+    assert verz()["beendet"] == ["s1"]
+    ldap.benutzer["ben"]["uac"] = 512
+    lauf.spaeter(1)
+    lauf(heute)
+    assert verz()["beendet"] == ["s1"]
+    kigw.json_schreiben(kigw.ANMELDUNGEN, {})
+    lauf.spaeter(1)
+    lauf(heute)
+    assert verz()["beendet"] == []
+
+
 @pytest.mark.parametrize("art", ["weg", "leer", "fehler"])
 def test_linuxmuster_gestoert_sperrt_niemanden(lauf, projekt, ldap, heute, art):
     lauf(heute)

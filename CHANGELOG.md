@@ -2,6 +2,20 @@
 
 Versionen `0.x` sind Vorabversionen. Ab `1.0.0` gilt: neue Hauptversion nur bei Änderungen, die Handarbeit beim Update brauchen.
 
+## 1.0.0-rc8
+
+**Sicherheitsupdate:** Bisher prüfte das Gateway Konto und Rollen nur beim Anmelden. Wer schon angemeldet war, konnte nach einer
+Sperre weiterarbeiten, solange er alle 8 Stunden etwas anklickte. Nach dem Update müssen sich alle einmal neu anmelden, auch der
+Admin, der das Update im Browser startet.
+
+- **Gesperrtes oder gelöschtes Konto:** Laufende Anmeldungen enden mit der stündlichen Prüfung, sofort mit „Jetzt aktualisieren“.
+  Das gilt für Lehrkräfte, Azubis, Admins und Abrechnung. Nach dem Entsperren ist eine neue Anmeldung nötig.
+- **Entzogene Rollen:** Wer unter „Rollen“ herausgenommen wird, verliert die Rechte sofort. Wer eine eingetragene Gruppe in linuxmuster
+  verlässt, wird mit der stündlichen Prüfung abgemeldet.
+- **Höchstens 12 Stunden** je Anmeldung, egal wie oft geklickt wird. „Abmelden“ macht die Anmeldung auch auf dem Server ungültig.
+- Ist linuxmuster gestört, wird niemand abgemeldet. Fehlen viele angemeldete Konten auf einmal, bestätigt erst ein Admin.
+  Der Einrichtungscode funktioniert weiter als Notfallzugang, auch wenn alle Admin-Konten gesperrt sind.
+
 ## 1.0.0-rc7
 
 - **Ausgesetzte Freigaben:** Ist das Konto einer Lehrkraft gesperrt oder gelöscht, heißen ihre Freigaben jetzt „ausgesetzt“ statt „beendet“.

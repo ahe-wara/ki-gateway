@@ -122,8 +122,10 @@ class FakeLDAP:
                             if any(x.lower().startswith(t) for x in (s, b[s]["vorname"], b[s]["nachname"]))]
         elif filt == "(&(objectClass=group)(sophomorixType=project))":
             self.entries = [self._projekt(cn) for cn, g in sorted(self.gruppen.items()) if g["projekt"]]
-        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(\|((\(sAMAccountName=[^)*]+\))+)\)\)", filt):
-            self.entries = [self._user(s) for s in sorted(set(self.benutzer) & set(re.findall(r"=([^)]+)\)", m.group(1))))]
+        elif m := re.fullmatch(r"\(&\(objectClass=user\)\(\|((\(sAMAccountName=[^)*]+\))+)\)"
+                               r"(\(memberOf:1\.2\.840\.113556\.1\.4\.1941:=([^)]+)\))?\)", filt):
+            wer = self.alle_mitglieder(cn_aus_dn(m.group(4))) if m.group(4) else set(self.benutzer)
+            self.entries = [self._user(s) for s in sorted(wer & set(re.findall(r"=([^)]+)\)", m.group(1))))]
         elif m := re.fullmatch(r"\(&\(objectClass=user\)\(sAMAccountName=([^)]+)\)\)", filt):
             self.entries = [self._user(m.group(1))] if m.group(1) in self.benutzer else []
         elif filt.startswith("(&(objectClass=user)(sophomorixRole=teacher)"):
@@ -202,7 +204,8 @@ def umgebung(tmp_path, monkeypatch):
         pfad.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(kigw, name, str(pfad))
     w, st = werte["WEBDIR"], werte["STATEDIR"]
-    for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "SETUPCODE": w / "setup-code.sha256",
+    for name, pfad in {"SETTINGS": w / "settings.json", "WEBDATA": w / "web.json", "ANMELDUNGEN": w / "anmeldungen.json",
+                       "SETUPCODE": w / "setup-code.sha256",
                        "STATE": st / "state.json", "AZUBIS": st / "azubis.json",
                        "LEHRKRAEFTE": st / "lehrkraefte.json", "DECKEL": st / "deckel.json",
                        "VERZEICHNIS": st / "verzeichnis.json", "ALTPROJEKTE": st / "altprojekte.json",

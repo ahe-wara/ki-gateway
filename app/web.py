@@ -58,6 +58,8 @@ FEHLVERSUCHE = {}            # Einrichtungscode: Adresse -> Zeitpunkte
 ANMELDEFEHLER = {}           # Anmeldung: "ip:<adresse>" / "user:<name>" -> Zeitpunkte
 ANMELDE_GRENZEN = {"ip": 20, "user": 5}
 ANMELDE_FENSTER = 900        # Sekunden
+ANMELDUNG_MAX = 12 * 3600    # feste Obergrenze je Anmeldung in Sekunden; ohne Klick endet sie schon nach 8 Stunden
+ANMELDUNGEN_PRO_KONTO = 10   # ältere enden
 
 
 @app.context_processor
@@ -152,6 +154,43 @@ def auftrag_pruefen(res):
 
 
 # ---------------------------------------------------------------- Zugriffsschutz
+def anmeldungen_aendern(fn):
+    """Liste der offenen Anmeldungen ändern und abgelaufene vergessen."""
+    def wrap(d):
+        for k in [k for k, a in d.items() if time.time() - a["seit"] > ANMELDUNG_MAX]:
+            del d[k]
+        return fn(d)
+    return kigw.aendere_json(kigw.ANMELDUNGEN, wrap)
+
+
+def anmeldung_beginnen(user, name, rolle, gruppen=()):
+    """Im Cookie steht nur die Kennung; was sie darf, entscheidet bei jedem Aufruf anmeldung_gueltig()."""
+    sid = secrets.token_hex(16)
+
+    def neu(d):
+        d[sid] = {"user": user, "rolle": rolle, "gruppen": sorted(gruppen), "seit": time.time()}
+        for k in sorted((k for k, a in d.items() if a["user"] == user), key=lambda k: -d[k]["seit"])[ANMELDUNGEN_PRO_KONTO:]:
+            del d[k]
+    anmeldungen_aendern(neu)
+    session.clear()
+    session.update(sid=sid, name=name, csrf=secrets.token_hex(16))
+    return anmeldung_gueltig(kigw.lade_settings())
+
+
+def anmeldung_gueltig(S):
+    """Läuft die Anmeldung noch, und mit welchen Rechten? Ohne LDAP: kisync prüft stündlich Konto, Rolle und Gruppen
+    und trägt beendete Anmeldungen ein; die Benutzerlisten unter „Rollen“ gelten sofort."""
+    sid = session.get("sid", "")
+    a = lade_json(kigw.ANMELDUNGEN).get(sid)
+    if not a or time.time() - a["seit"] > ANMELDUNG_MAX or sid in lade_json(kigw.VERZEICHNIS).get("beendet", []):
+        return False
+    R, azubi, notfall = S["rollen"], a["rolle"] == "student", a["rolle"] == kigw.NOTFALL
+    hat = lambda art: not azubi and not notfall and (a["user"] in R[f"{art}_benutzer"] or R[f"{art}_gruppe"] in a["gruppen"])
+    session.update(user=a["user"], lehrkraft=a["rolle"] == "teacher", nur_zugang=azubi, admin=notfall or hat("admin"),
+                   abrechnung=hat("abrechnung"), setup_ok=notfall)
+    return any(session[k] for k in ("lehrkraft", "nur_zugang", "admin", "abrechnung"))
+
+
 @app.before_request
 def schutz():
     session.permanent = True
@@ -162,6 +201,13 @@ def schutz():
     if ep in ("health", "zertifikat", "static"):
         return None
     S = kigw.lade_settings()
+    war = session.get("user")
+    if not anmeldung_gueltig(S) and war:
+        protokoll("Anmeldung beendet (abgelaufen, Konto gesperrt oder Rolle entzogen)")
+        session.clear()
+        session["csrf"] = secrets.token_hex(16)
+        if ep != "login":
+            flash("Ihre Anmeldung ist beendet. Bitte neu anmelden.")
     if not S["einrichtung_fertig"]:
         if ep == "setup" or (ep in ("abschnitt", "fertigstellen", "server_skript", "system", "system_update",
                                     "system_sicherung", "sicherung_laden", "auftrag_status") and session.get("setup_ok")):
@@ -239,9 +285,7 @@ def setup():
         if len(versuche) >= 10:
             flash("Zu viele Fehlversuche. Bitte 10 Minuten warten.")
         elif soll and hmac.compare_digest(hashlib.sha256(code.encode()).hexdigest(), soll):
-            session.clear()
-            session.update(setup_ok=True, admin=True, user="einrichtung", name="Einrichtung",
-                           csrf=secrets.token_hex(16))
+            anmeldung_beginnen("einrichtung", "Einrichtung", kigw.NOTFALL)
             protokoll("Einrichtungscode verwendet")
             if S["einrichtung_fertig"]:           # Notfallzugang: Code nur einmal gültig
                 os.remove(kigw.SETUPCODE)
@@ -289,6 +333,8 @@ def abschnitt(schritt):
             namen = [s for s, _ in SCHRITTE]
             i = namen.index(schritt)
             return redirect(url_for("abschnitt", schritt=namen[min(i + 1, len(namen) - 1)]))
+        if not anmeldung_gueltig(kigw.lade_settings()) or not session["admin"]:
+            return redirect(url_for("start"))     # sich selbst die Admin-Rolle entzogen
         if weiter or not zusatz.get("bleiben"):
             return redirect(url_for("abschnitt", schritt=schritt, anbieter=zusatz.get("bearbeiten") or None))
     S = kigw.lade_settings()
@@ -556,7 +602,11 @@ def post_rollen(f, _files):
         s["schule"].update(name=name, logo=logo)
     kigw.aendere_settings(setzen)
     erledigt("rollen")
-    return {"meldung": "Rollen gespeichert. Sie gelten ab der nächsten Anmeldung."}, True
+    if not session["setup_ok"]:                   # neue Gruppe: wer speichert, behält seine Rolle ohne neue Anmeldung
+        c.search(S["ldap"]["basedn"], f"(&(objectClass=user)(sAMAccountName={esc(session['user'])}))", attributes=["cn"])
+        gruppen = rollen_gruppen(c, S["ldap"]["basedn"], c.entries[0].entry_dn, R) if c.entries else []
+        anmeldungen_aendern(lambda d: d[session["sid"]].update(gruppen=gruppen) if session["sid"] in d else None)
+    return {"meldung": "Rollen gespeichert. Entzogene Rollen gelten sofort, neu eingetragene Gruppen ab der nächsten Anmeldung."}, True
 
 
 def post_verteilung(f, _files):
@@ -619,6 +669,11 @@ def fertigstellen():
     if os.path.exists(kigw.SETUPCODE):
         os.remove(kigw.SETUPCODE)
     protokoll("Einrichtung abgeschlossen")
+
+    def beenden(d):                               # alle Anmeldungen mit dem Einrichtungscode, auch in anderen Browsern
+        for k in [k for k, a in d.items() if a["rolle"] == kigw.NOTFALL]:
+            del d[k]
+    anmeldungen_aendern(beenden)
     session.clear()
     flash("Einrichtung abgeschlossen. Bitte mit dem linuxmuster-Konto eines Admins anmelden.")
     return redirect(url_for("login"))
@@ -759,6 +814,11 @@ def mitglied(conn, basedn, user_dn, gruppe):
     return bool(conn.entries)
 
 
+def rollen_gruppen(conn, basedn, user_dn, R):
+    """Für Admins oder Abrechnung eingetragene Gruppen, in denen das Konto ist."""
+    return sorted(g for g in {R["admin_gruppe"], R["abrechnung_gruppe"]} if mitglied(conn, basedn, user_dn, g))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -778,22 +838,20 @@ def login():
             c = ldap()
             basedn = S["ldap"]["basedn"]
             c.search(basedn, f"(&(objectClass=user)(sAMAccountName={esc(user)}))",
-                     attributes=["sophomorixRole", "givenName", "sn"])
+                     attributes=verzeichnis.PERSON)
             e = c.entries[0]
-            R = S["rollen"]
-            lehrkraft = str(e.sophomorixRole) == "teacher"
-            azubi = str(e.sophomorixRole) == "student"
-            admin = user in R["admin_benutzer"] or mitglied(c, basedn, e.entry_dn, R["admin_gruppe"])
-            abrechnung = user in R["abrechnung_benutzer"] or mitglied(c, basedn, e.entry_dn, R["abrechnung_gruppe"])
-            if not (lehrkraft or admin or abrechnung or azubi):
+            if not verzeichnis.konto_ok(e):       # gleiche Regel wie bei der stündlichen Prüfung
+                raise kigw.Fehler("Konto gesperrt")
+            R, rolle = S["rollen"], str(e.sophomorixRole)
+            gruppen = rollen_gruppen(c, basedn, e.entry_dn, R)
+            eingetragen = user in R["admin_benutzer"] + R["abrechnung_benutzer"] or gruppen
+            if not (rolle in ("teacher", "student") or eingetragen):
                 raise kigw.Fehler("keine Rolle")
-            session.clear()
-            session.update(user=user, name=f"{e.givenName} {e.sn}", lehrkraft=lehrkraft, admin=admin and not azubi,
-                           abrechnung=abrechnung and not azubi, nur_zugang=azubi, csrf=secrets.token_hex(16))
-            if azubi and (admin or abrechnung):
+            anmeldung_beginnen(user, f"{e.givenName} {e.sn}", rolle, gruppen)
+            if rolle == "student" and eingetragen:
                 protokoll("Azubi-Konto in Admin/Abrechnung eingetragen - nur „Mein KI-Zugang“ freigegeben")
-            protokoll(f"angemeldet ({'Admin ' if admin else ''}{'Lehrkraft ' if lehrkraft else ''}"
-                      f"{'Abrechnung ' if abrechnung else ''}{'Azubi' if azubi else ''})")
+            arten = (("admin", "Admin"), ("lehrkraft", "Lehrkraft"), ("abrechnung", "Abrechnung"), ("nur_zugang", "Azubi"))
+            protokoll(f"angemeldet ({' '.join(text for k, text in arten if session[k])})")
             return redirect(url_for("start"))
         except (kigw.Fehler, IndexError) as e:
             anmeldung_fehlgeschlagen(ip, user)
@@ -808,6 +866,7 @@ def login():
 
 @app.route("/logout")
 def logout():
+    anmeldungen_aendern(lambda d: d.pop(session.get("sid", ""), None))
     session.clear()
     return redirect(url_for("login"))
 

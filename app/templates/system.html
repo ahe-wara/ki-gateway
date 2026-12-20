@@ -9,8 +9,8 @@
 <div class="karte"><h2>Abgleich mit linuxmuster</h2>
 {% if verz.fehler %}<p class="meldung fehler"><b>linuxmuster antwortet nicht richtig</b> (seit {{ verz.fehler.seit }}): {{ verz.fehler.text }}<br>
 Der letzte Stand gilt weiter, niemand wird deswegen gesperrt. Das Gateway versucht es alle 5 Minuten erneut.</p>{% endif %}
-{% for art, z in verz.zurueck.items() %}<p class="meldung fehler">{{ z.anzahl }} von {{ z.von }} {{ {'azubis': 'Azubi-Konten', 'freigaben': 'Lehrkräften mit Freigaben'}.get(art, 'Lehrkräften') }} fehlen in linuxmuster auf einmal.
-Das kann ein Fehler sein, deshalb {{ 'laufen ihre Freigaben noch weiter' if art == 'freigaben' else 'sind ihre Keys noch nicht gesperrt' }}. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
+{% for art, z in verz.zurueck.items() %}<p class="meldung fehler">{{ z.anzahl }} von {{ z.von }} {{ {'azubis': 'Azubi-Konten', 'freigaben': 'Lehrkräften mit Freigaben', 'anmeldungen': 'gerade angemeldeten Konten'}.get(art, 'Lehrkräften') }} fehlen in linuxmuster auf einmal.
+Das kann ein Fehler sein, deshalb {{ {'freigaben': 'laufen ihre Freigaben noch weiter', 'anmeldungen': 'bleiben sie noch angemeldet'}.get(art, 'sind ihre Keys noch nicht gesperrt') }}. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
 <div class="feld"><label>Klassen und Azubis</label><span>{{ verz.alles or 'noch nie' }} <span class="hinweis">({{ verz.klassen }} Klassen; {{ verz.azubis }} Azubis aus laufenden Freigaben; jede Nacht)</span></span></div>
 <div class="feld"><label>Gesperrte Konten</label><span>{{ verz.konten or 'noch nie' }} <span class="hinweis">(stündlich)</span></span></div>
 {% if verz.lk_weg %}<div class="feld"><label>Ausgesetzte Freigaben</label><span>{{ verz.lk_weg|join(', ') }} <span class="hinweis">(Konto der Lehrkraft gesperrt oder gelöscht; die Tage sind für andere frei, bis das Konto wieder freigegeben ist)</span></span></div>{% endif %}

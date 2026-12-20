@@ -6,6 +6,7 @@ import json
 import pytest
 
 import kigw
+import verzeichnis
 from conftest import einstellungen
 
 
@@ -213,6 +214,185 @@ def test_admin_rollen_mit_unbekanntem_benutzer(client, web, monkeypatch):
                                                    "schulname": "Testschule"}, follow_redirects=True)
     assert "gibtsnicht gibt es in linuxmuster nicht" in r.text
     assert kigw.lade_settings()["rollen"]["admin_benutzer"] == ["admin1"]
+
+
+# ---------------------------------------------------------------- Ende einer laufenden Anmeldung
+def stuendlich(ldap, bestaetigt=False):
+    """Prüfung der offenen Anmeldungen, wie kisync sie stündlich macht."""
+    V = verzeichnis.laden()
+    verzeichnis.anmeldungen_pruefen(ldap, kigw.lade_settings(), V, bestaetigt, "2026-12-21T08:00:00", print)
+    kigw.json_schreiben(kigw.VERZEICHNIS, V)
+    return V
+
+
+def offen(client, pfad="/"):
+    r = client.get(pfad)
+    return not (r.status_code == 302 and r.location.endswith("/login"))
+
+
+@pytest.fixture
+def alle_rollen(ldap):
+    einstellungen(lambda s: s["rollen"].update(abrechnung_benutzer=["sekretariat"]))
+    return {"tlehrer": "/freigabe/neu", "anna": "/zugang", "admin1": "/system", "sekretariat": "/abrechnung"}
+
+
+@pytest.mark.parametrize("wie", ["status", "uac", "geloescht"])
+@pytest.mark.parametrize("user", ["tlehrer", "anna", "admin1", "sekretariat"])
+def test_gesperrtes_konto_beendet_die_anmeldung(client, web, ldap, alle_rollen, user, wie):
+    anmelden(client, user)
+    stuendlich(ldap)
+    assert client.get(alle_rollen[user]).status_code == 200
+    vorher = dict(ldap.benutzer[user])
+    if wie == "geloescht":
+        del ldap.benutzer[user]
+    else:
+        ldap.benutzer[user].update({"status": "L"} if wie == "status" else {"uac": 514})
+    assert offen(client, alle_rollen[user])                 # kein LDAP bei jedem Klick
+    cookie = client.get_cookie("kigw").value                # altes Cookie aufheben
+    stuendlich(ldap)
+    assert not offen(client, alle_rollen[user])
+    assert "Ihre Anmeldung ist beendet" in client.get("/login").text
+    ldap.benutzer[user] = vorher                            # entsperrt: das alte Cookie bleibt ungültig, neu anmelden geht
+    stuendlich(ldap)
+    alt = web.app.test_client()
+    alt.set_cookie("kigw", cookie)
+    assert not offen(alt, alle_rollen[user])
+    anmelden(client, user)
+    stuendlich(ldap)
+    assert client.get(alle_rollen[user]).status_code == 200
+
+
+def test_beendete_anmeldung_kann_nichts_mehr_aendern(client, web, ldap, monkeypatch):
+    monkeypatch.setattr(web, "litellm", lambda *a, **k: pytest.fail("LiteLLM darf nicht aufgerufen werden"))
+    for user, pfade in {"tlehrer": ["/klasse/fi23a/budget", "/freigabe/f-tl/budget", "/zugang/neu"],
+                        "anna": ["/zugang/neu"], "admin1": ["/einstellungen/budgets", "/system/update"]}.items():
+        anmelden(client, user)
+        token = csrf(client)
+        ldap.benutzer[user]["uac"] = 514
+        stuendlich(ldap)
+        cookie = client.get_cookie("kigw").value
+        dateien = [open(p).read() for p in (kigw.WEBDATA, kigw.SETTINGS)]
+        for pfad in pfade:
+            client.set_cookie("kigw", cookie)
+            r = client.post(pfad, data={"csrf": token, "projekt": "azubis", "betrag": "1", "sam": "anna"})
+            assert r.status_code == 302 and r.location.endswith("/login"), pfad
+        assert dateien == [open(p).read() for p in (kigw.WEBDATA, kigw.SETTINGS)]
+
+
+def test_gesperrtes_konto_kommt_nicht_neu_hinein(client, ldap):
+    ldap.benutzer["tlehrer"]["status"] = "L"
+    anmelden(client, "tlehrer")
+    assert rollen(client)["user"] is None
+
+
+def test_entzogene_rolle_gilt_sofort(client, web):
+    einstellungen(lambda s: s["rollen"].update(admin_benutzer=["admin1", "tlehrer"], abrechnung_benutzer=["sekretariat"]))
+    chefin, zweite = web.app.test_client(), web.app.test_client()
+    anmelden(client, "tlehrer")
+    anmelden(zweite, "sekretariat")
+    anmelden(chefin, "admin1")
+    assert client.get("/system").status_code == 200 and zweite.get("/abrechnung").status_code == 200
+    chefin.post("/einstellungen/rollen", data={"csrf": csrf(chefin), "admin_benutzer": "admin1"})
+    assert client.get("/system").status_code == 403 and client.get("/").status_code == 200     # Lehrkraft bleibt sie
+    assert not offen(zweite, "/abrechnung")                                                    # keine Rolle mehr
+    assert chefin.get("/system").status_code == 200
+
+
+def test_sich_selbst_entfernen_und_neue_gruppe(client, ldap):
+    ldap.gruppe("ki-admins", mitglieder=["admin1"])
+    ldap.gruppe("andere", mitglieder=["mueller"])
+    anmelden(client, "admin1")
+    speichern = lambda **d: client.post("/einstellungen/rollen", data={"csrf": csrf(client), **d})
+    assert speichern(admin_gruppe="ki-admins").location.endswith("/einstellungen/rollen")      # jetzt über die Gruppe
+    assert client.get("/system").status_code == 200
+    assert speichern(admin_gruppe="andere").location == "/"
+    assert not offen(client)
+
+
+def test_gruppe_verloren_endet_stuendlich(client, ldap):
+    ldap.gruppe("it-team", mitglieder=["mueller"])
+    ldap.gruppe("ki-admins", untergruppen=["it-team"])
+    einstellungen(lambda s: s["rollen"].update(admin_gruppe="ki-admins"))
+    anmelden(client, "mueller")
+    stuendlich(ldap)
+    assert client.get("/system").status_code == 200
+    ldap.gruppen["it-team"]["mitglieder"].clear()
+    stuendlich(ldap)
+    assert not offen(client, "/system")
+    anmelden(client, "mueller")
+    assert client.get("/system").status_code == 403 and client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("art", ["fehler", "leer"])
+def test_gestoertes_linuxmuster_meldet_niemanden_ab(client, ldap, art):
+    anmelden(client, "admin1")
+    ldap.kaputt = art
+    with pytest.raises(kigw.Fehler):
+        stuendlich(ldap)
+    assert client.get("/system").status_code == 200
+
+
+def test_viele_fehlende_konten_bleiben_angemeldet(web, ldap):
+    clients = []
+    for n in range(8):
+        ldap.person(f"lk{n}", rolle="teacher")
+        clients.append(web.app.test_client())
+        anmelden(clients[-1], f"lk{n}")
+    for n in range(7):
+        del ldap.benutzer[f"lk{n}"]
+    assert stuendlich(ldap)["zurueckgestellt"]["anmeldungen"]["anzahl"] == 7
+    assert all(offen(c) for c in clients)
+    admin = web.app.test_client()
+    anmelden(admin, "admin1")
+    assert "bleiben sie noch angemeldet" in admin.get("/system").text
+    assert stuendlich(ldap, bestaetigt=True)["zurueckgestellt"] == {}
+    assert [offen(c) for c in clients] == [False] * 7 + [True]
+
+
+def test_notfallzugang_ohne_admin_konto(client, web, ldap):
+    ldap.benutzer["admin1"]["uac"] = 514
+    anmelden(client, "admin1")
+    assert rollen(client)["user"] is None
+    client.post("/setup", data={"csrf": csrf(client), "code": setup_code()})
+    stuendlich(ldap)
+    assert client.get("/einstellungen/rollen").status_code == 200
+    client.post("/einstellungen/rollen", data={"csrf": csrf(client), "admin_benutzer": "mueller"})
+    assert kigw.lade_settings()["rollen"]["admin_benutzer"] == ["mueller"]
+    neu = web.app.test_client()
+    anmelden(neu, "mueller")
+    assert neu.get("/system").status_code == 200
+
+
+def test_abmelden_macht_das_cookie_ungueltig(client, web):
+    anmelden(client, "admin1")
+    cookie = client.get_cookie("kigw").value
+    client.get("/logout")
+    client.set_cookie("kigw", cookie)
+    assert not offen(client, "/system") and json.load(open(kigw.ANMELDUNGEN)) == {}
+
+
+def test_cookie_aus_aelterer_version_gilt_nicht(client):
+    csrf(client)
+    with client.session_transaction() as s:
+        s.update(user="admin1", name="A", admin=True, lehrkraft=True, setup_ok=True)
+    assert not offen(client, "/system")
+
+
+def test_hoechstdauer_und_aufraeumen(client, web, ldap):
+    anmelden(client, "tlehrer")
+    altern = lambda h: kigw.aendere_json(kigw.ANMELDUNGEN, lambda d: [a.update(seit=a["seit"] - h * 3600) for a in d.values()])
+    altern(11.9)
+    assert offen(client)
+    altern(0.2)
+    assert not offen(client)
+    ldap.benutzer["tlehrer"]["uac"] = 514
+    assert len(stuendlich(ldap)["beendet"]) == 1
+    for _ in range(12):
+        anmelden(web.app.test_client(), "mueller")
+    d = json.load(open(kigw.ANMELDUNGEN))                    # abgelaufene vergessen, höchstens 10 je Konto
+    assert [a["user"] for a in d.values()] == ["mueller"] * 10
+    assert set(next(iter(d.values()))) == {"user", "rolle", "gruppen", "seit"}
+    assert stuendlich(ldap)["beendet"] == []
 
 
 # ---------------------------------------------------------------- Adresse hinter dem Reverse Proxy
