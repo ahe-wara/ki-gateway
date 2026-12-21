@@ -190,6 +190,11 @@ def grundeinstellungen():
 @pytest.fixture
 def umgebung(tmp_path, monkeypatch):
     """Alle Pfade des Gateways im Temp-Ordner, Einrichtung abgeschlossen, ein Anbieter mit zwei Modellen."""
+    return umgebung_anlegen(tmp_path, monkeypatch)
+
+
+def umgebung_anlegen(tmp_path, monkeypatch):
+    """wie die Vorlage „umgebung“, auch für die Klick-Demo (demo/bauen.py)"""
     basis = tmp_path / "ki-gateway"
     monkeypatch.setattr(kigw, "BASIS", str(basis))
     werte = {

@@ -12,6 +12,9 @@ Azubis holen ihn einmal selbst im Gateway ab (Anmeldung mit dem linuxmuster-Kont
 das die OpenAI-API spricht. Pro Klasse und Tag gibt es eine Freigabe: Mehrere Lehrkräfte können das Budget nicht versehentlich vervielfachen.
 Schul-Deckel pro Tag/Woche, Lehrkräfte-Keys mit Monatsbudget und eine Abrechnung nach Klasse und Lehrkraft sind dabei.
 
+**[Demo ansehen](https://ahe-wara.github.io/ki-gateway/):** die Oberfläche zum Durchklicken als Lehrkraft, Azubi oder Admin,
+mit erfundenen Beispieldaten und ohne Installation (Eingaben haben dort keine Wirkung).
+
 **Voraussetzungen:** linuxmuster.net 7.x (LDAPS, sophomorix), ein Ubuntu-24.04-Server im Schulnetz,
 ein Vertrag mit einem KI-Anbieter (oder ein eigener Ollama/vLLM-Server).
 

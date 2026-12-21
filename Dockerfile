@@ -30,6 +30,7 @@ FROM app AS test
 RUN apt-get update && apt-get install -y --no-install-recommends python3-pytest shellcheck \
  && rm -rf /var/lib/apt/lists/*
 COPY tests /app-tests/tests
+COPY demo /app-tests/demo
 COPY install.sh ki-gateway /app-tests/
 ENV KIGW_APP=/app
 RUN cd /app-tests && python3 -m pytest -q -p no:cacheprovider tests && touch /app-tests/ok
