@@ -371,6 +371,15 @@ def test_abmelden_macht_das_cookie_ungueltig(client, web):
     assert not offen(client, "/system") and json.load(open(kigw.ANMELDUNGEN)) == {}
 
 
+@pytest.mark.parametrize("klassen, azubis, text", [(1, 1, "1 Klasse; 1 Azubi aus"), (2, 0, "2 Klassen; 0 Azubis aus")])
+def test_systemseite_einzahl_und_mehrzahl(client, klassen, azubis, text):
+    kigw.json_schreiben(kigw.VERZEICHNIS, {"klassen": {f"k{n}": {"lehrkraefte": []} for n in range(klassen)},
+                                           "azubis": {f"a{n}": {"name": "A", "klasse": "k0", "ok": True} for n in range(azubis)}})
+    anmelden(client, "admin1")
+    t = client.get("/system").text
+    assert text in t and "privaten Repository" not in t
+
+
 def test_cookie_aus_aelterer_version_gilt_nicht(client):
     csrf(client)
     with client.session_transaction() as s:

@@ -11,7 +11,7 @@
 Der letzte Stand gilt weiter, niemand wird deswegen gesperrt. Das Gateway versucht es alle 5 Minuten erneut.</p>{% endif %}
 {% for art, z in verz.zurueck.items() %}<p class="meldung fehler">{{ z.anzahl }} von {{ z.von }} {{ {'azubis': 'Azubi-Konten', 'freigaben': 'Lehrkräften mit Freigaben', 'anmeldungen': 'gerade angemeldeten Konten'}.get(art, 'Lehrkräften') }} fehlen in linuxmuster auf einmal.
 Das kann ein Fehler sein, deshalb {{ {'freigaben': 'laufen ihre Freigaben noch weiter', 'anmeldungen': 'bleiben sie noch angemeldet'}.get(art, 'sind ihre Keys noch nicht gesperrt') }}. Wurden die Konten wirklich gelöscht, bitte bestätigen.</p>{% endfor %}
-<div class="feld"><label>Klassen und Azubis</label><span>{{ verz.alles or 'noch nie' }} <span class="hinweis">({{ verz.klassen }} Klassen; {{ verz.azubis }} Azubis aus laufenden Freigaben; jede Nacht)</span></span></div>
+<div class="feld"><label>Klassen und Azubis</label><span>{{ verz.alles or 'noch nie' }} <span class="hinweis">({{ verz.klassen }} {{ 'Klasse' if verz.klassen == 1 else 'Klassen' }}; {{ verz.azubis }} {{ 'Azubi' if verz.azubis == 1 else 'Azubis' }} aus laufenden Freigaben; jede Nacht)</span></span></div>
 <div class="feld"><label>Gesperrte Konten</label><span>{{ verz.konten or 'noch nie' }} <span class="hinweis">(stündlich)</span></span></div>
 {% if verz.lk_weg %}<div class="feld"><label>Ausgesetzte Freigaben</label><span>{{ verz.lk_weg|join(', ') }} <span class="hinweis">(Konto der Lehrkraft gesperrt oder gelöscht; die Tage sind für andere frei, bis das Konto wieder freigegeben ist)</span></span></div>{% endif %}
 <form method="post" action="{{ url_for('abgleich') }}" class="zeile"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="zurueck" value="system">
@@ -28,7 +28,7 @@ Das kann ein Fehler sein, deshalb {{ {'freigaben': 'laufen ihre Freigaben noch w
 <input name="version" placeholder="Version, z. B. 1.0.0" required pattern="v?[0-9][0-9A-Za-z.+\-]{0,30}" style="max-width:14rem">
 <label><input type="checkbox" name="aelter" value="1"> auch zurückgehen</label>
 <button class="knopf">Online aktualisieren</button></form>
-<p class="hinweis">Holt das Image der Version von ghcr.io (Release-Seite des Projekts). Ohne Internet oder bei einem privaten Repository: Paket hochladen.</p>
+<p class="hinweis">Holt das Image der Version von ghcr.io (Release-Seite des Projekts). Ohne Internet oder ohne Zugriff auf ghcr.io: Paket hochladen.</p>
 <form method="post" action="{{ url_for('system_update') }}" enctype="multipart/form-data" class="zeile"
  onsubmit="return confirm('Update jetzt installieren? Die Seite ist dabei kurz nicht erreichbar.')">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
