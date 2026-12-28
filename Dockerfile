@@ -1,6 +1,6 @@
 # KI-Gateway: ein Image für Web-Oberfläche, kisync, Steuerung (Updater) und Abholung (SSH).
 # Welcher Teil läuft, bestimmt der Befehl (siehe app/start.sh und docker-compose.yml).
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS app
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS app
 ARG VERSION=0.0.0-dev
 # upgrade: Sicherheitskorrekturen von Debian, auch wenn das Basis-Image noch nicht neu gebaut ist
 RUN apt-get update \
